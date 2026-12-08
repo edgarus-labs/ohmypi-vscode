@@ -71,6 +71,12 @@ describe("html form", () => {
 		assert.equal(build(html, [{ text: "11" }]).errors.get(0), "Must be at most 10");
 	});
 
+	it("accepts a full URL and rejects anything else in a url field", () => {
+		const html = `<form><input name="u" type="url"></form>`;
+		assert.equal(build(html, [{ text: "https://example.com/a?b=1" }]).errors.size, 0);
+		assert.equal(build(html, [{ text: "example.com" }]).errors.get(0), "Enter a full URL");
+	});
+
 	it("requires a choice only when it is marked required", () => {
 		const html = `<form><label><input type="radio" name="r" value="1" required> 1</label><label><input type="radio" name="r" value="2"> 2</label></form>`;
 		assert.equal(build(html, [{}]).errors.get(0), "Required");

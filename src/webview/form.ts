@@ -476,7 +476,11 @@ function fullPattern(pattern: string): RegExp | undefined {
 	try {
 		return new RegExp(`^(?:${pattern})$`, "v");
 	} catch {
-		return undefined;
+		try {
+			return new RegExp(`^(?:${pattern})$`, "u");
+		} catch {
+			return undefined;
+		}
 	}
 }
 
@@ -492,7 +496,13 @@ function textError(field: TextField, raw: string): string | undefined {
 	if (field.minLength !== undefined && raw.length < field.minLength) return `Needs at least ${field.minLength} characters`;
 	if (field.maxLength !== undefined && raw.length > field.maxLength) return `At most ${field.maxLength} characters`;
 	if (field.type === "email" && !/^[^\s@]+@[^\s@]+$/.test(raw)) return "Enter an email address";
-	if (field.type === "url" && !URL.canParse(raw)) return "Enter a full URL";
+	if (field.type === "url") {
+		try {
+			new URL(raw);
+		} catch {
+			return "Enter a full URL";
+		}
+	}
 	if (field.pattern && fullPattern(field.pattern)?.test(raw) === false) {
 		return `Must match ${field.pattern.length > 40 ? `${field.pattern.slice(0, 39)}…` : field.pattern}`;
 	}
