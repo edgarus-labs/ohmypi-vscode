@@ -256,6 +256,9 @@ export interface AskQuestionView {
 	recommended?: number;
 }
 
+export type FormDataValue = string | number | string[] | boolean;
+export type FormDataRecord = Record<string, FormDataValue>;
+
 export type InteractionRequest =
 	| { id: string; kind: "confirm"; title: string; message?: string; timeoutMs?: number }
 	| {
@@ -267,13 +270,15 @@ export type InteractionRequest =
 	  }
 	| { id: string; kind: "input"; title: string; placeholder?: string; timeoutMs?: number }
 	| { id: string; kind: "editor"; title: string; prefill?: string }
-	| { id: string; kind: "ask"; questions: AskQuestionView[]; timeoutMs?: number };
+	| { id: string; kind: "ask"; questions: AskQuestionView[]; timeoutMs?: number }
+	| { id: string; kind: "form"; html: string; timeoutMs?: number };
 
 export type InteractionResponse =
 	| { kind: "value"; value: string }
 	| { kind: "confirmed"; confirmed: boolean }
 	| { kind: "cancelled" }
-	| { kind: "answers"; answers: Array<{ id: string; selectedOptions: string[]; customInput?: string }> };
+	| { kind: "answers"; answers: Array<{ id: string; selectedOptions: string[]; customInput?: string }> }
+	| { kind: "data"; data: FormDataRecord };
 
 /** Fire-and-forget presentation requests from OMP extensions/tools. */
 export type PresentationRequest =

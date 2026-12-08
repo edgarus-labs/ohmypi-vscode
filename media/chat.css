@@ -1368,7 +1368,7 @@ pre.out.command-output {
 }
 
 .interactions {
-	max-height: 40vh;
+	max-height: 50vh;
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
@@ -1475,6 +1475,87 @@ button.option {
 
 .ask-question > input.text {
 	margin-top: 4px;
+}
+
+.form-section {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+div.form-section {
+	padding: 0;
+}
+
+.form-prose,
+.form-heading,
+.form-field-label {
+	overflow-wrap: anywhere;
+}
+
+.form-heading {
+	font-weight: 600;
+}
+
+.form-pre {
+	margin: 0;
+	padding: 6px 8px;
+	overflow-x: auto;
+	border-radius: var(--radius-sm);
+	background: var(--vscode-textCodeBlock-background, transparent);
+	font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.form-list {
+	margin: 0;
+	padding-left: 20px;
+}
+
+.form-table {
+	border-collapse: collapse;
+}
+
+.form-table th,
+.form-table td {
+	padding: 2px 8px;
+	text-align: left;
+	border: 1px solid var(--card-border);
+}
+
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.form-field > input.text,
+.form-field > textarea.input {
+	width: 100%;
+}
+
+.form-error {
+	color: var(--vscode-errorForeground);
+}
+
+.form-image {
+	max-width: 100%;
+}
+
+.form-card {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px 10px 8px;
+	border: 1px solid var(--card-border);
+	border-radius: 8px;
+}
+
+.form-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 12px;
 }
 
 .interaction textarea.input {
@@ -1873,11 +1954,11 @@ button.copy-button:hover {
 	background: var(--vscode-toolbar-hoverBackground, var(--hover));
 }
 
-button.copy-button[data-copy-state="copied"] {
+button[data-copy-state="copied"] {
 	color: var(--success);
 }
 
-button.copy-button[data-copy-state="failed"] {
+button[data-copy-state="failed"] {
 	color: var(--error);
 }
 
@@ -1965,6 +2046,7 @@ button.todos-dismiss:hover {
 	position: absolute;
 	inset: 0;
 	z-index: 20;
+	overflow: hidden;
 }
 
 .usage-scrim {
@@ -1980,9 +2062,8 @@ button.todos-dismiss:hover {
 	right: 0;
 	box-sizing: border-box;
 	width: calc(100% - 2 * var(--pad));
-	min-width: 200px;
 	max-width: 860px;
-	max-height: max(120px, calc(100% - 8px));
+	max-height: calc(100% - 12px);
 	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
@@ -2044,7 +2125,7 @@ button.todos-dismiss:hover {
 
 .usage-limit {
 	display: grid;
-	grid-template-columns: minmax(0, 180px) minmax(40px, 1fr) 38px 64px;
+	grid-template-columns: minmax(60px, 1fr) minmax(36px, 1fr) 38px auto;
 	align-items: center;
 	gap: 8px;
 	padding: 2px 0;
@@ -2093,6 +2174,10 @@ button.todos-dismiss:hover {
 	white-space: nowrap;
 	color: var(--muted);
 	font-size: 0.92em;
+}
+
+.usage-limit-resets:empty {
+	display: none;
 }
 
 body.vscode-high-contrast .usage-limit-bar {

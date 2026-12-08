@@ -4,3 +4,4 @@ out/
 .vscode-test/
 dist-vsix/
 *.vsix
+.trash/

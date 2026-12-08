@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import type { ConnectionStatus, InteractionRequest, InteractionResponse, OmpServiceApi, PresentationRequest } from "../../src/omp/api";
 import { deferred } from "../../src/shared/deferred";
-import { InteractionController, type InteractionSurface, PresentationHandler } from "../../src/ui/interactions";
+import { formHtmlTitle, InteractionController, type InteractionSurface, PresentationHandler } from "../../src/ui/interactions";
 import type { PendingInteraction } from "../../src/webview/protocol";
 import { type MemoryLogger, memoryLogger, tick } from "./helpers";
 import { EventEmitter, stub } from "./stubs/vscode";
@@ -99,6 +99,8 @@ describe("InteractionController", () => {
 		controller.respond("c1", { kind: "confirmed", confirmed: true });
 
 		assert.deepEqual(surface.closed, []);
+		assert.equal(surface.shown.length, 2);
+		assert.equal(surface.shown[1].request.id, "c1");
 		assert.deepEqual(
 			controller.list().map(pending => pending.request.id),
 			["c1"],
@@ -117,6 +119,7 @@ describe("InteractionController", () => {
 		service.requests.fire(confirm);
 		service.requests.fire({ id: "s1", kind: "select", title: "Pick", options: [{ label: "a" }] });
 		service.requests.fire({ id: "q1", kind: "ask", questions: [] });
+		const shownBefore = surface.shown.length;
 		for (const [id, response] of [
 			["c1", { kind: "value", value: "yes" }],
 			["c1", { kind: "confirmed", confirmed: "yes" }],
@@ -128,6 +131,7 @@ describe("InteractionController", () => {
 		] as const) {
 			controller.respond(id, response as unknown as InteractionResponse);
 		}
+		assert.equal(surface.shown.length, shownBefore + 7);
 		assert.deepEqual(service.answers, []);
 		assert.deepEqual(
 			controller.list().map(pending => pending.request.id),
@@ -150,6 +154,28 @@ describe("InteractionController", () => {
 			["c1", { kind: "cancelled" }],
 			["q1", { kind: "answers", answers: [] }],
 		]);
+	});
+
+	it("answers a form with data only, and keeps it open for malformed data", () => {
+		service.requests.fire({ id: "f1", kind: "form", html: "<form><fieldset><legend>Pick &amp; go</legend></fieldset></form>" });
+		for (const response of [
+			{ kind: "data", data: "x" },
+			{ kind: "data", data: { a: { b: 1 } } },
+			{ kind: "data", data: { a: Number.NaN } },
+			{ kind: "answers", answers: [] },
+		]) {
+			controller.respond("f1", response as unknown as InteractionResponse);
+		}
+		assert.deepEqual(service.answers, []);
+		assert.equal(controller.list().length, 1);
+		controller.respond("f1", { kind: "data", data: { a: "x", b: 2, c: ["y"], d: false } });
+		assert.deepEqual(service.answers, [["f1", { kind: "data", data: { a: "x", b: 2, c: ["y"], d: false } }]]);
+	});
+
+	it("takes the title of a form's notification from its legend or heading", () => {
+		assert.equal(formHtmlTitle("<form><fieldset><legend>Pick <b>one</b> &amp; go</legend></fieldset></form>"), "Pick one & go");
+		assert.equal(formHtmlTitle("<h2>Which?</h2><input>"), "Which?");
+		assert.equal(formHtmlTitle("<form><input></form>"), "Question");
 	});
 
 	it("records the expiry of a request with a timeout", () => {
@@ -284,11 +310,11 @@ describe("PresentationHandler", () => {
 	});
 
 	it("refuses to open a URL that is not http or https", async () => {
-		for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.reloadWindow"]) {
+		for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.reloadWindow", "http:///foo", "https:foo"]) {
 			service.presentations.fire({ kind: "openUrl", url });
 		}
 		await tick();
-		assert.equal(stub.callsTo("window.showWarningMessage").length, 3);
+		assert.equal(stub.callsTo("window.showWarningMessage").length, 5);
 		assert.deepEqual(stub.callsTo("env.openExternal"), []);
 		assert.deepEqual(stub.callsTo("window.showInformationMessage"), []);
 	});

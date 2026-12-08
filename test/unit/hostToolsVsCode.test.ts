@@ -2,7 +2,23 @@ import * as assert from "node:assert/strict";
 import * as path from "node:path";
 import { VsCodeHostTools } from "../../src/vscode/hostTools/VsCodeHostTools";
 import { tick } from "./helpers";
-import { debug, stub, TaskScope, Uri, workspace } from "./stubs/vscode";
+import {
+	debug,
+	DiagnosticSeverity,
+	EndOfLine,
+	FileType,
+	FunctionBreakpoint,
+	Location,
+	Position,
+	Range,
+	SourceBreakpoint,
+	stub,
+	TabInputText,
+	TaskScope,
+	Uri,
+	window,
+	workspace,
+} from "./stubs/vscode";
 
 interface FakeSession {
 	readonly id: string;
@@ -46,6 +62,144 @@ describe("VS Code host tools", () => {
 		const outside = path.resolve("/etc/hosts");
 		await assert.rejects(invoke("vscode_read_document", { path: outside }), { message: `'path' must be inside the workspace (${cwd}): ${outside}` });
 		assert.deepEqual(stub.callsTo("workspace.fs.stat"), []);
+	});
+
+	describe("workspace boundary filtering and document/breakpoint tools", () => {
+		const insidePath = path.join(cwd, "src", "a.ts");
+		const outsidePath = path.resolve("/outside/secret.env");
+		const insideUri = Uri.file(insidePath);
+		const outsideUri = Uri.file(outsidePath);
+
+		const makeDoc = (uri: Uri, lines: string[], dirty = false) => {
+			let savedCount = 0;
+			return {
+				uri,
+				isDirty: dirty,
+				isUntitled: false,
+				eol: EndOfLine.LF,
+				lineCount: lines.length,
+				lineAt: (n: number) => ({ text: lines[n] ?? "" }),
+				getText: () => lines.join("\n"),
+				save: async () => {
+					savedCount++;
+					return true;
+				},
+				get savedCount() {
+					return savedCount;
+				},
+			};
+		};
+
+		it("excludes active editors and open tabs outside the workspace from vscode_selection, vscode_workspace, and vscode_documents", async () => {
+			const outsideDoc = makeDoc(outsideUri, ["SECRET=123"]);
+			const insideDoc = makeDoc(insideUri, ["export const x = 1;"]);
+			window.activeTextEditor = { document: outsideDoc, selection: new Range(0, 0, 0, 10) };
+			window.tabGroups.all = [
+				{
+					tabs: [
+						{ input: new TabInputText(outsideUri), isDirty: true, isPreview: false },
+						{ input: new TabInputText(insideUri), isDirty: false, isPreview: true },
+					],
+				},
+			];
+			assert.equal(await invoke("vscode_selection", {}), "No active text editor.");
+			const docsText = await invoke("vscode_documents", {});
+			assert.ok(!docsText.includes(outsideUri.fsPath), docsText);
+			assert.ok(docsText.includes(insideUri.fsPath), docsText);
+			const wsText = await invoke("vscode_workspace", {});
+			assert.ok(!wsText.includes(outsideUri.fsPath), wsText);
+			assert.match(wsText, /Active editor: none/);
+
+			window.activeTextEditor = { document: insideDoc, selection: new Range(0, 0, 0, 6) };
+			assert.match(await invoke("vscode_selection", {}), /src[\\/]a\.ts 1:1-1:7/);
+		});
+
+		it("vscode_save without path saves only dirty documents inside the workspace", async () => {
+			const insideDoc = makeDoc(insideUri, ["a"], true);
+			const outsideDoc = makeDoc(outsideUri, ["b"], true);
+			workspace.textDocuments = [insideDoc, outsideDoc];
+			const result = await invoke("vscode_save", {});
+			assert.equal(insideDoc.savedCount, 1);
+			assert.equal(outsideDoc.savedCount, 0);
+			assert.ok(!result.includes(outsideUri.fsPath), result);
+			assert.ok(result.includes(insideUri.fsPath), result);
+		});
+
+		it("vscode_diagnostics and vscode_tasks exclude diagnostics for files outside the workspace", async () => {
+			stub.on("languages.getDiagnostics", () => [
+				[insideUri, [{ severity: DiagnosticSeverity.Error, code: "E1", range: new Range(0, 0, 0, 1), message: "inside err" }]],
+				[outsideUri, [{ severity: DiagnosticSeverity.Error, code: "E2", range: new Range(0, 0, 0, 1), message: "outside err" }]],
+			]);
+			const diag = await invoke("vscode_diagnostics", {});
+			assert.ok(diag.includes("inside err"), diag);
+			assert.ok(!diag.includes("outside err"), diag);
+
+			const execution = {};
+			stub.on("tasks.fetchTasks", () => [{ name: "build", source: "Workspace", scope: TaskScope.Workspace, isBackground: false }]);
+			stub.on("tasks.executeTask", () => execution);
+			const run = invoke("vscode_tasks", { action: "run", name: "build" });
+			await tick();
+			stub.endTaskProcess({ execution, exitCode: 0 });
+			stub.endTask({ execution });
+			const taskOut = await run;
+			assert.ok(taskOut.includes("inside err"), taskOut);
+			assert.ok(!taskOut.includes("outside err"), taskOut);
+		});
+
+		it("vscode_breakpoints lists only workspace source breakpoints and function breakpoints, and supports add/remove", async () => {
+			debug.breakpoints = [
+				new SourceBreakpoint(new Location(insideUri, new Position(2, 0))),
+				new SourceBreakpoint(new Location(outsideUri, new Position(4, 0))),
+				new FunctionBreakpoint("myFunc"),
+			];
+			const listed = await invoke("vscode_breakpoints", { action: "list" });
+			assert.ok(listed.includes(insideUri.fsPath), listed);
+			assert.ok(listed.includes("function myFunc"), listed);
+			assert.ok(!listed.includes(outsideUri.fsPath), listed);
+
+			assert.equal(await invoke("vscode_breakpoints", { action: "add", path: "src/a.ts", line: 5 }), `Breakpoint set at ${insidePath}:5.`);
+			assert.equal(stub.callsTo("debug.addBreakpoints").length, 1);
+
+			assert.match(await invoke("vscode_breakpoints", { action: "remove", path: "src/a.ts", line: 3 }), /Removed 1 breakpoint/);
+			assert.equal(stub.callsTo("debug.removeBreakpoints").length, 1);
+		});
+
+		it("supports vscode_open_document, vscode_read_document, vscode_replace_lines, vscode_save, and vscode_close_document", async () => {
+			const doc = makeDoc(insideUri, ["one", "two"], true);
+			workspace.textDocuments = [doc];
+			stub.on("workspace.applyEdit", () => true);
+			stub.on("window.showTextDocument", () => ({ document: doc }));
+			stub.on("window.tabGroups.close", () => true);
+			window.tabGroups.all = [{ tabs: [{ input: new TabInputText(insideUri), isDirty: true, isPreview: false }] }];
+
+			assert.match(await invoke("vscode_open_document", { path: "src/a.ts", line: 2 }), /Opened .* at line 2/);
+			assert.match(await invoke("vscode_read_document", { path: "src/a.ts", startLine: 1, endLine: 2 }), /1: one\n2: two/);
+			assert.match(await invoke("vscode_replace_lines", { path: "src/a.ts", startLine: 1, endLine: 1, text: "ONE" }), /Replaced lines 1-1/);
+			assert.match(await invoke("vscode_save", { path: "src/a.ts" }), /Saved 1 document/);
+			assert.match(await invoke("vscode_close_document", { path: "src/a.ts", save: true }), /Saved and closed/);
+		});
+
+		it("rejects directories in vscode_breakpoints add and files over 5 MiB in vscode_read_document", async () => {
+			stub.on("workspace.fs.stat", () => ({ type: FileType.Directory, size: 0 }));
+			await assert.rejects(invoke("vscode_breakpoints", { action: "add", path: "src", line: 1 }), /File not found/);
+
+			stub.on("workspace.fs.stat", () => ({ type: FileType.File, size: 6 * 1024 * 1024 }));
+			await assert.rejects(invoke("vscode_read_document", { path: "src/huge.bin" }), /exceeds/);
+			assert.deepEqual(stub.callsTo("workspace.fs.readFile"), []);
+		});
+
+		it("tolerates null diagnostic codes and matches differently cased paths on Windows", async () => {
+			stub.on("languages.getDiagnostics", (uri?: Uri) => {
+				if (uri) return [];
+				return [[insideUri, [{ severity: DiagnosticSeverity.Error, code: null, range: new Range(0, 0, 0, 1), message: "null code err" }]]];
+			});
+			const all = await invoke("vscode_diagnostics", {});
+			assert.match(all, /error d?:?.*null code err/);
+			if (process.platform === "win32") {
+				const byUpper = await invoke("vscode_diagnostics", { path: insidePath.toUpperCase() });
+				assert.match(byUpper, /null code err/);
+			}
+		});
 	});
 
 	describe("vscode_find_commands", () => {
@@ -259,6 +413,11 @@ describe("VS Code host tools", () => {
 			const result = run("Workspace: build (b)");
 			await tick();
 			stub.endTaskProcess({ execution, exitCode: 0 });
+			let settled = false;
+			void result.then(() => (settled = true));
+			await tick();
+			assert.equal(settled, false, "waits for onDidEndTask after onDidEndTaskProcess");
+			stub.endTask({ execution });
 			assert.equal(await result, "Task Workspace: build (b) finished with exit code 0.\nProblems: 0 error(s), 0 warning(s).");
 			assert.deepEqual(stub.callsTo("tasks.executeTask"), [[buildB]]);
 			await assert.rejects(run("Workspace: build"), {

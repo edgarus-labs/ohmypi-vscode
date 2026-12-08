@@ -1,5 +1,5 @@
 import * as assert from "node:assert/strict";
-import { releaseVersionMismatches, singleVsix, vsixFileName } from "../../../scripts/releaseVersion";
+import { releaseVersionMismatches, singleVsix, staleVsixFiles, vsixFileName } from "../../../scripts/releaseVersion";
 
 const matching = {
 	tag: "v1.4.1",
@@ -50,5 +50,17 @@ describe("singleVsix", () => {
 		assert.equal(singleVsix(["notes.txt", "a.vsix"]), "a.vsix");
 		assert.throws(() => singleVsix([]), /exactly one \.vsix/);
 		assert.throws(() => singleVsix(["a.vsix", "b.vsix"]), /exactly one \.vsix.*a\.vsix, b\.vsix/);
+	});
+});
+
+describe("staleVsixFiles", () => {
+	it("returns only stale .vsix filenames and keeps the target package and non-vsix files", () => {
+		assert.deepEqual(
+			staleVsixFiles(
+				["edgarus-labs.ohmypi.vscode.v0.6.0.vsix", "edgarus-labs.ohmypi.vscode.v0.5.0.vsix", "notes.txt"],
+				"edgarus-labs.ohmypi.vscode.v0.6.0.vsix",
+			),
+			["edgarus-labs.ohmypi.vscode.v0.5.0.vsix"],
+		);
 	});
 });

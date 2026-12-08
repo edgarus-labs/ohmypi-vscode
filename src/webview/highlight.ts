@@ -497,17 +497,22 @@ class Lexer {
 	 */
 	#scalarStartsAt(at: number): boolean {
 		const s = this.#s;
-		let k = at - 1;
-		while (k >= 0 && (s[k] === " " || s[k] === "\t")) k--;
-		if (k < 0 || s[k] === "\n") return true;
-		const p = s[k];
-		const spaced = k < at - 1;
-		if (spaced) {
-			let token = k;
-			while (token > 0 && !WHITESPACE.test(s[token - 1])) token--;
-			if (s[token] === "!" || (token < k && s[token] === "&")) return this.#scalarStartsAt(token);
+		while (true) {
+			let k = at - 1;
+			while (k >= 0 && (s[k] === " " || s[k] === "\t")) k--;
+			if (k < 0 || s[k] === "\n") return true;
+			const p = s[k];
+			const spaced = k < at - 1;
+			if (spaced) {
+				let token = k;
+				while (token > 0 && !WHITESPACE.test(s[token - 1])) token--;
+				if (s[token] === "!" || (token < k && s[token] === "&")) {
+					at = token;
+					continue;
+				}
+			}
+			return p === "[" || p === "{" || p === "," || (p === "=" && this.#x.keySeparators?.includes("=") === true) || (spaced && (p === ":" || p === "-"));
 		}
-		return p === "[" || p === "{" || p === "," || (p === "=" && this.#x.keySeparators?.includes("=") === true) || (spaced && (p === ":" || p === "-"));
 	}
 
 	/** The first character at or after `from` that is not a space or tab; `""` at the text end. */

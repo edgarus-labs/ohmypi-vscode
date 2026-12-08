@@ -48,7 +48,7 @@ interface FileItem extends vscode.QuickPickItem {
 
 function fileItem(uri: vscode.Uri): FileItem {
 	const relative = vscode.workspace.asRelativePath(uri, false);
-	const slash = relative.lastIndexOf("/");
+	const slash = Math.max(relative.lastIndexOf("/"), relative.lastIndexOf("\\"));
 	return {
 		label: relative.slice(slash + 1),
 		description: slash > 0 ? relative.slice(0, slash) : undefined,

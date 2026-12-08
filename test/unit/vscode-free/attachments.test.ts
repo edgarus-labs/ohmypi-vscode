@@ -102,6 +102,18 @@ describe("splitUserMessage", () => {
 		assert.deepEqual(splitUserMessage('go\n\nAttached: @"C:\\my docs\\a.md"').files, ["C:\\my docs\\a.md"]);
 	});
 
+	it("round-trips quoted paths ending in a backslash or containing escaped quotes", () => {
+		const { message } = composePrompt({
+			text: "look",
+			attachments: [
+				{ id: "1", kind: "file", path: "C:\\My Folder\\", label: "My Folder" },
+				{ id: "2", kind: "file", path: 'a\\"b.txt', label: 'a\\"b.txt' },
+			],
+			cwd: "/other",
+		});
+		assert.deepEqual(splitUserMessage(message).files, ["C:\\My Folder\\", 'a\\"b.txt']);
+	});
+
 	it("parses a long run of mentions without backtracking", () => {
 		for (const run of ["@a".repeat(40), '@"'.repeat(40), '@"x\\" '.repeat(40)]) {
 			const message = `look\n\nAttached: ${run}\nmore`;

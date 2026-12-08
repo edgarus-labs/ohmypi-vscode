@@ -87,6 +87,13 @@ describe("tokenize", () => {
 		assert.deepEqual(colored('if "x"', "constructor"), ['string:"x"']);
 		assert.deepEqual(tokenize("", "ts"), []);
 	});
+
+	it("tokenizes thousands of leading YAML tags iteratively without stack overflow", () => {
+		const code = `${"!tag ".repeat(20_000)}"scalar"`;
+		const tokens = tokenize(code, "yaml");
+		assert.equal(tokens.at(-1)?.kind, "string");
+		assert.equal(code.slice(tokens.at(-1)!.start, tokens.at(-1)!.end), '"scalar"');
+	});
 });
 
 describe("normalizeLanguage", () => {

@@ -1,4 +1,6 @@
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { ToolArguments } from "../../src/vscode/hostTools/arguments";
 
@@ -62,5 +64,21 @@ describe("host tool arguments", () => {
 			message: "'path' is not a local file path: https://example.com/a.ts",
 		});
 		assert.throws(() => args({ path: " " }).requiredPath("path"), { message: "'path' must not be empty" });
+	});
+
+	it("rejects a path that escapes a workspace root through a symlink or junction", () => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-args-link-"));
+		const ws = path.join(base, "ws");
+		const ext = path.join(base, "ext");
+		fs.mkdirSync(ws);
+		fs.mkdirSync(ext);
+		const link = path.join(ws, "link");
+		fs.symlinkSync(ext, link, process.platform === "win32" ? "junction" : "dir");
+		try {
+			const scoped = new ToolArguments({ path: path.join("link", "secret.txt") }, { cwd: ws, roots: [ws] });
+			assert.throws(() => scoped.requiredPath("path"), /must be inside the workspace/);
+		} finally {
+			fs.rmSync(base, { recursive: true, force: true });
+		}
 	});
 });

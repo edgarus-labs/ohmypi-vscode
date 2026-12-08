@@ -61,7 +61,11 @@ export class ChangeTracker implements vscode.TreeDataProvider<TrackedChange>, vs
 			subscription.dispose();
 		});
 		this.service = service;
-		this.sessionId = service?.session.sessionId;
+		const nextSessionId = service?.session.sessionId;
+		if (nextSessionId !== undefined && this.sessionId !== undefined && nextSessionId !== this.sessionId) {
+			this.clear();
+		}
+		if (nextSessionId !== undefined) this.sessionId = nextSessionId;
 		this.subscriptions = service
 			? [
 					service.onToolExecution(event => {
@@ -80,6 +84,11 @@ export class ChangeTracker implements vscode.TreeDataProvider<TrackedChange>, vs
 						this.sessionId = session.sessionId;
 						if (hadSession) this.clear();
 					}),
+					service.onDidChangeConnection?.(status => {
+						if (status.state === "stopped" || status.state === "failed" || status.state === "restarting") {
+							this.model.clearRunning();
+						}
+					}) ?? { dispose() {} },
 				]
 			: [];
 	}

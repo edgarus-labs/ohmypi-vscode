@@ -5,11 +5,14 @@ import { icon } from "./icons";
 /** How long a button shows `Copied` before it returns to its label. */
 const COPIED_MS = 1500;
 
-function showState(button: HTMLElement, state: "copied" | "failed" | undefined, title: string): void {
+const timers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function showState(button: HTMLElement, state: "copied" | "failed" | undefined, title: string, text?: string): void {
 	if (state) button.dataset.copyState = state;
 	else delete button.dataset.copyState;
 	button.title = title;
 	button.setAttribute("aria-label", title);
+	if (text !== undefined && button.childElementCount === 0) button.textContent = text;
 }
 
 /**
@@ -19,16 +22,27 @@ function showState(button: HTMLElement, state: "copied" | "failed" | undefined, 
 export async function copyText(text: string, button: HTMLElement): Promise<void> {
 	const label = button.dataset.copyLabel ?? button.getAttribute("aria-label") ?? "Copy";
 	button.dataset.copyLabel = label;
+	const originalText = button.dataset.copyText ?? (button.childElementCount === 0 ? (button.textContent ?? "") : "");
+	if (button.childElementCount === 0) button.dataset.copyText = originalText;
+	const prior = timers.get(button);
+	if (prior !== undefined) {
+		clearTimeout(prior);
+		timers.delete(button);
+	}
 	try {
 		await navigator.clipboard.writeText(text);
 	} catch (error) {
-		showState(button, "failed", `Copy failed: ${errorMessage(error)}`);
+		showState(button, "failed", `Copy failed: ${errorMessage(error)}`, "Copy failed");
 		return;
 	}
-	showState(button, "copied", "Copied");
-	setTimeout(() => {
-		if (button.dataset.copyState === "copied") showState(button, undefined, label);
-	}, COPIED_MS);
+	showState(button, "copied", "Copied", "Copied");
+	timers.set(
+		button,
+		setTimeout(() => {
+			timers.delete(button);
+			if (button.dataset.copyState === "copied") showState(button, undefined, label, originalText);
+		}, COPIED_MS),
+	);
 }
 
 /** Icon button labelled `label` that copies what `text` returns when clicked. */

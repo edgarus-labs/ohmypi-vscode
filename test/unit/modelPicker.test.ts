@@ -135,4 +135,36 @@ describe("pickModel", () => {
 		picker.hide();
 		await picked;
 	});
+
+	it("does not mutate a disposed picker and still rejects when an async action fails after hide", async () => {
+		let rejectClipboard!: (error: Error) => void;
+		patched.env.clipboard = {
+			writeText: () =>
+				new Promise<void>((_resolve, reject) => {
+					rejectClipboard = reject;
+				}),
+		};
+		let disposed = false;
+		let mutatedAfterDispose = false;
+		const originalDispose = picker.dispose.bind(picker);
+		picker.dispose = () => {
+			disposed = true;
+			originalDispose();
+		};
+		let itemsValue = picker.items;
+		Object.defineProperty(picker, "items", {
+			get: () => itemsValue,
+			set: value => {
+				if (disposed) mutatedAfterDispose = true;
+				itemsValue = value;
+			},
+		});
+		const picked = pickModel(service, preferences);
+		await tick();
+		picker.pressItemButton("q/c", "Copy model id");
+		picker.hide();
+		rejectClipboard(new Error("clipboard denied"));
+		await assert.rejects(picked, /clipboard denied/);
+		assert.equal(mutatedAfterDispose, false);
+	});
 });

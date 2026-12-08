@@ -140,4 +140,63 @@ describe("InteractionsView", () => {
 		assert.equal(view.element.querySelector(".countdown")?.textContent, "");
 		assert.equal(liveIntervals(), 0);
 	});
+
+	describe("form", () => {
+		const html = `<form><fieldset><legend>Database</legend>
+			<label><input type="radio" name="db" value="pg" checked> Postgres</label>
+			<label><input type="radio" name="db" value="sqlite"> SQLite</label></fieldset>
+			<label>Port <input name="port" type="number" min="1" required></label>
+			<booldeck><card name="fix"><p>N+1 queries</p></card></booldeck></form>`;
+		const button = (label: string) => [...view.element.querySelectorAll("button")].find(b => b.textContent === label);
+
+		it("shows the form as a titled card and answers with the entered data", () => {
+			view.add({ request: { id: "f1", kind: "form", html } });
+			assert.equal(view.element.querySelector(".interaction-title span")?.textContent, "Database");
+			assert.equal(view.element.querySelector(".form-card")?.textContent?.includes("N+1 queries"), true);
+			const [postgres, sqlite] = view.element.querySelectorAll<HTMLInputElement>('input[name="form-f1-0"]');
+			postgres.checked = false; // linkedom does not clear the rest of a radio group
+			sqlite.checked = true;
+			const port = view.element.querySelector<HTMLInputElement>('input[aria-label="Port"]');
+			assert.ok(port);
+			port.value = "8080";
+			const [yes] = view.element.querySelectorAll<HTMLInputElement>('input[name="form-f1-card-0"]');
+			yes.checked = true;
+			click(button("Submit"));
+			assert.deepEqual(posted, [{ type: "respond", id: "f1", response: { kind: "data", data: { db: "sqlite", port: 8080, fix: true } } }]);
+		});
+
+		it("does not submit while an entry is not acceptable, and says why", () => {
+			view.add({ request: { id: "f1", kind: "form", html } });
+			click(button("Submit"));
+			assert.deepEqual(posted, []);
+			assert.equal(view.element.querySelector<HTMLElement>(".form-error:not([hidden])")?.textContent, "Required");
+			const port = view.element.querySelector<HTMLInputElement>('input[aria-label="Port"]');
+			assert.ok(port);
+			port.value = "0";
+			click(button("Submit"));
+			assert.deepEqual(posted, []);
+			port.value = "3";
+			click(button("Submit"));
+			assert.deepEqual(posted, [{ type: "respond", id: "f1", response: { kind: "data", data: { db: "pg", port: 3 } } }]);
+		});
+
+		it("takes free text for a choice instead of the options, and cancels on Escape", () => {
+			view.add({
+				request: {
+					id: "f2",
+					kind: "form",
+					html: '<form><label><input type="radio" name="c" value="a"> A</label><label><input type="radio" name="c" value="b"> B</label></form>',
+				},
+			});
+			const other = view.element.querySelector<HTMLInputElement>('input[placeholder="Other…"]');
+			assert.ok(other);
+			other.value = "teal";
+			other.dispatchEvent(event("keydown", { key: "Enter", isComposing: false }));
+			assert.deepEqual(posted, [{ type: "respond", id: "f2", response: { kind: "data", data: { c: "teal" } } }]);
+			posted.length = 0;
+			view.add({ request: { id: "f3", kind: "form", html } });
+			view.element.querySelector('[data-id="f3"]')?.dispatchEvent(event("keydown", { key: "Escape", isComposing: false }));
+			assert.deepEqual(posted, [{ type: "respond", id: "f3", response: { kind: "cancelled" } }]);
+		});
+	});
 });

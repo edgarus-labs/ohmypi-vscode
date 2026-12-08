@@ -38,7 +38,7 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 	 * that it took the prompt without one (a local command), or could not send it. The host posts
 	 * `sendResult` before the session the prompt changed, so the row shows from Enter on without a gap.
 	 */
-	let localSend: { at: number; accepted: boolean; sawTurn: boolean } | undefined;
+	let localSend: { at: number; accepted: boolean; sawTurn: boolean; sawSession: boolean } | undefined;
 
 	/** Screen-reader announcements: finished replies, notices and new questions. */
 	const liveRegion = h("div", { class: "sr-only", attrs: { "aria-live": "polite" } });
@@ -70,7 +70,7 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 			state,
 			notice,
 			onSubmit: () => {
-				if (session.phase === "idle") localSend = { at: Date.now(), accepted: false, sawTurn: false };
+				if (session.phase === "idle") localSend = { at: Date.now(), accepted: false, sawTurn: false, sawSession: false };
 				renderWorking();
 				scroll.toBottom();
 			},
@@ -124,7 +124,7 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 	const followLocalSend = () => {
 		if (!localSend) return;
 		if (session.turn) localSend.sawTurn = true;
-		else if (localSend.sawTurn || (localSend.accepted && session.phase === "idle")) localSend = undefined;
+		else if (localSend.sawTurn || (localSend.accepted && localSend.sawSession && session.phase === "idle")) localSend = undefined;
 	};
 
 	function renderWorking(): void {
@@ -141,6 +141,7 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 	}
 
 	const renderSession = () => {
+		if (localSend) localSend.sawSession = true;
 		followLocalSend();
 		renderHeader();
 		controls.render(session);
@@ -162,7 +163,11 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 				failures.push(errorMessage(error));
 			}
 		};
-		if (message.session.sessionId !== session.sessionId) ctx.clear();
+		if (message.session.sessionId !== session.sessionId) {
+			ctx.clear();
+			if (session.sessionId !== undefined) localSend = undefined;
+		}
+		if (message.unavailable !== undefined) localSend = undefined;
 		session = message.session;
 		ctx.cwd = message.cwd;
 		connection = message.connection;
@@ -193,6 +198,7 @@ export function startWebviewApp(api: VsCodeApi, root: HTMLElement): WebviewApp {
 				composer.handleSendResult(message);
 				if (localSend && !message.ok) localSend = undefined;
 				else if (localSend) localSend.accepted = true;
+				followLocalSend();
 				renderWorking();
 				break;
 			case "item":

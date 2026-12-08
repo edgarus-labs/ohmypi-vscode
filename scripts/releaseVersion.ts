@@ -49,3 +49,7 @@ export function singleVsix(files: string[]): string {
 	}
 	return vsixFiles[0];
 }
+
+export function staleVsixFiles(files: readonly string[], keep: string): string[] {
+	return files.filter(file => file.endsWith(".vsix") && file !== keep);
+}

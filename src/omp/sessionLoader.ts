@@ -76,6 +76,8 @@ export class SessionLoader {
 	/** Snapshot state, thinking levels, history and subagents after (re)binding a session; a failure after the state leaves an empty transcript. */
 	async load(client: OmpRpcClient): Promise<void> {
 		this.#store.applyState(await client.request("get_state"));
+		this.#store.update({ lastError: undefined, thinkingResolved: undefined });
+		this.#agents.clearSubagents();
 		try {
 			const { levels } = await client.request("get_available_thinking_levels");
 			const { model, thinkingLevel } = this.#store.session;
@@ -88,7 +90,6 @@ export class SessionLoader {
 			this.#store.reset([]);
 			throw error;
 		}
-		this.#agents.clearSubagents();
 		const { subagents } = await client.request("get_subagents");
 		this.#agents.applySnapshot(subagents);
 	}

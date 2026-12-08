@@ -502,6 +502,10 @@ export interface AskQuestion {
 	recommended?: number;
 }
 
+/** One submitted value of an HTML form dialog, by control name. */
+export type FormDataValue = string | number | string[] | boolean;
+export type FormDataRecord = Record<string, FormDataValue>;
+
 interface UiRequestBase {
 	type: "extension_ui_request";
 	id: string;
@@ -520,6 +524,7 @@ export type ExtensionUiRequest = UiRequestBase &
 		| { method: "input"; title: string; placeholder?: string; timeout?: number }
 		| { method: "editor"; title: string; prefill?: string; promptStyle?: boolean }
 		| { method: "ask"; questions: AskQuestion[]; timeout?: number }
+		| { method: "form"; html: string; timeout?: number }
 		| { method: "cancel"; targetId: string }
 		| { method: "notify"; message: string; notifyType?: "info" | "warning" | "error" }
 		| { method: "setStatus"; statusKey: string; statusText?: string }
@@ -534,6 +539,7 @@ export type ExtensionUiResponse = { type: "extension_ui_response"; id: string } 
 	| { confirmed: boolean }
 	| { cancelled: true; timedOut?: boolean }
 	| { answers: Array<{ id: string; selectedOptions: string[]; customInput?: string }> }
+	| { data: FormDataRecord }
 );
 
 export interface HostToolCallFrame {

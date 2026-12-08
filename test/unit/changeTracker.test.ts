@@ -251,4 +251,16 @@ describe("ChangeTracker", () => {
 		assert.deepEqual(changed, []);
 		assert.equal(tracker.summary(), "");
 	});
+
+	it("clears prior changes when recreated onto a service with a different session", async () => {
+		fs.writeFileSync(path.join(dir, "a.ts"), "one\n");
+		await edit("t1", "a.ts", "two\n");
+		assert.equal(tracker.changes.length, 1);
+
+		tracker.setService(undefined);
+		const next = fakeService(dir);
+		next.service = { ...next.service, session: { sessionId: "s2" } as SessionView };
+		tracker.setService(next.service);
+		assert.deepEqual(tracker.changes, []);
+	});
 });

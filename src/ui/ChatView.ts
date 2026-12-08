@@ -40,6 +40,20 @@ function isSlashCommand(text: string, commands: readonly SlashCommandView[]): bo
 const EXTERNAL_SCHEMES = ["http:", "https:", "mailto:"];
 const PROMPT_MODES: readonly unknown[] = ["auto", "steer", "followUp"] satisfies PromptMode[];
 
+function isAttachment(value: unknown): value is Attachment {
+	if (!isRecord(value) || typeof value.id !== "string" || typeof value.label !== "string") return false;
+	switch (value.kind) {
+		case "file":
+			return typeof value.path === "string";
+		case "text":
+			return typeof value.text === "string";
+		case "image":
+			return typeof value.data === "string" && typeof value.mimeType === "string";
+		default:
+			return false;
+	}
+}
+
 /** `url` when it is a web (`http`/`https` with a host) or `mailto` link; `undefined` for anything else. */
 function externalLink(url: unknown): string | undefined {
 	if (typeof url !== "string") return undefined;
@@ -49,7 +63,9 @@ function externalLink(url: unknown): string | undefined {
 	} catch {
 		return undefined;
 	}
-	if (!EXTERNAL_SCHEMES.includes(parsed.protocol) || (parsed.protocol !== "mailto:" && !parsed.hostname)) return undefined;
+	if (!EXTERNAL_SCHEMES.includes(parsed.protocol) || (parsed.protocol !== "mailto:" && (!parsed.hostname || !/^https?:\/\/[^/]/i.test(url)))) {
+		return undefined;
+	}
 	return url;
 }
 
@@ -344,7 +360,13 @@ export class ChatView implements vscode.WebviewViewProvider, InteractionSurface,
 			}
 			case "send": {
 				const { id, text, mode, attachments }: Record<string, unknown> = message;
-				if (typeof id !== "string" || typeof text !== "string" || !PROMPT_MODES.includes(mode) || !Array.isArray(attachments)) {
+				if (
+					typeof id !== "string" ||
+					typeof text !== "string" ||
+					!PROMPT_MODES.includes(mode) ||
+					!Array.isArray(attachments) ||
+					!attachments.every(isAttachment)
+				) {
 					this.logger.warn(`Ignoring a prompt that is not one: id ${String(id)}, mode ${String(mode)}`);
 					return;
 				}
@@ -510,9 +532,10 @@ export class ChatView implements vscode.WebviewViewProvider, InteractionSurface,
 	): Promise<PromptOutcome> {
 		// Asked for first so that, when starting OMP replaces the service, the pending message goes to the new one.
 		const ensuring = this.host.ensureService();
-		const shown = this.showPending(text, attachments);
+		let shown: { service: OmpServiceApi; id: string } | undefined;
 		let outcome: Promise<PromptOutcome>;
 		try {
+			shown = this.showPending(text, attachments);
 			const service = await ensuring;
 			const withContext = includeContext && !isSlashCommand(text, service.session.commands);
 			const { message, images } = composePrompt({
@@ -523,6 +546,7 @@ export class ChatView implements vscode.WebviewViewProvider, InteractionSurface,
 			});
 			outcome = service.prompt(message, mode, images, shown?.service === service ? shown.id : undefined);
 		} catch (error) {
+			void ensuring.catch(() => undefined);
 			shown?.service.discardPendingPrompt(shown.id);
 			throw error;
 		}

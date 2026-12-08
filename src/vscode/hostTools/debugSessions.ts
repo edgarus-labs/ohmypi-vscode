@@ -34,9 +34,11 @@ const RESUMING_REQUESTS: Record<string, true> = {
  */
 export class DebugSessions<S extends { readonly id: string }> {
 	readonly #sessions = new Map<string, { session: S; stop?: DebugStop }>();
+	readonly #ended = new Set<string>();
 	readonly #waiters = new Set<Waiter<S>>();
 
 	track(session: S): void {
+		this.#ended.delete(session.id);
 		this.#sessions.set(session.id, { session });
 	}
 
@@ -76,6 +78,12 @@ export class DebugSessions<S extends { readonly id: string }> {
 
 	/** Session `sessionId` ended or its adapter exited. */
 	onEnded(sessionId: string): void {
+		if (this.#ended.has(sessionId)) return;
+		this.#ended.add(sessionId);
+		if (this.#ended.size > 200) {
+			const oldest = this.#ended.values().next().value;
+			if (oldest !== undefined) this.#ended.delete(oldest);
+		}
 		this.#sessions.delete(sessionId);
 		for (const waiter of this.#waiters) waiter.onEnd(sessionId);
 	}
@@ -93,13 +101,19 @@ export class DebugSessions<S extends { readonly id: string }> {
 	async waitAfter(act: () => PromiseLike<unknown>, timeoutMs: number, signal: AbortSignal, sessionId?: string): Promise<DebugOutcome<S>> {
 		signal.throwIfAborted();
 		const entry = sessionId === undefined ? undefined : this.#sessions.get(sessionId);
+		const previousStop = entry?.stop;
 		if (entry) entry.stop = undefined;
-		return this.#settleAfter<DebugOutcome<S>>(act, timeoutMs, signal, { kind: "running" }, settle => ({
-			onStop: (session, stop) => settle({ kind: "stopped", session, stop }),
-			onEnd: id => {
-				if (sessionId === undefined || id === sessionId) settle({ kind: "ended" });
-			},
-		}));
+		try {
+			return await this.#settleAfter<DebugOutcome<S>>(act, timeoutMs, signal, { kind: "running" }, settle => ({
+				onStop: (session, stop) => settle({ kind: "stopped", session, stop }),
+				onEnd: id => {
+					if (sessionId === undefined || id === sessionId) settle({ kind: "ended" });
+				},
+			}));
+		} catch (error) {
+			if (entry && entry.stop === undefined && sessionId !== undefined && this.#sessions.get(sessionId) === entry) entry.stop = previousStop;
+			throw error;
+		}
 	}
 
 	/**

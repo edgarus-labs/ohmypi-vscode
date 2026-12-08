@@ -196,8 +196,16 @@ export function renderMarkdown(text: string): string {
 			lang = fence[1];
 		} else if (line.trim() === "") {
 			flushProse();
-			const next = lines.slice(index + 1).find(candidate => candidate.trim() !== "");
-			if (next === undefined || !(LIST_ITEM.test(next) || /^\s/.test(next))) flushList();
+			if (list.length > 0) {
+				let next: string | undefined;
+				for (let nextIndex = index + 1; nextIndex < lines.length; nextIndex++) {
+					if (lines[nextIndex].trim() !== "") {
+						next = lines[nextIndex];
+						break;
+					}
+				}
+				if (next === undefined || !(LIST_ITEM.test(next) || /^\s/.test(next))) flushList();
+			}
 		} else if (LIST_ITEM.test(line) || (list.length > 0 && /^\s/.test(line))) {
 			flushProse();
 			list.push(line);

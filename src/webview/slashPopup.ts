@@ -25,6 +25,7 @@ export class SlashPopup {
 	constructor(input: HTMLTextAreaElement, onEdit: () => void) {
 		this.#input = input;
 		this.#onEdit = onEdit;
+		this.element.addEventListener("mousedown", event => event.preventDefault());
 		input.setAttribute("role", "combobox");
 		input.setAttribute("aria-autocomplete", "list");
 		input.setAttribute("aria-controls", LISTBOX_ID);
@@ -70,7 +71,7 @@ export class SlashPopup {
 				return true;
 			case "Enter":
 			case "Tab":
-				if (count === 0 || event.shiftKey) return false;
+				if (count === 0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
 				this.#accept(this.#active);
 				return true;
 			default:

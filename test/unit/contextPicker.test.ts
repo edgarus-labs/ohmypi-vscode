@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { deferred } from "../../src/shared/deferred";
 import { pickContextFiles } from "../../src/ui/contextPicker";
 import { type MemoryLogger, memoryLogger, tick } from "./helpers";
-import { EventEmitter, stub, Uri, window, workspace } from "./stubs/vscode";
+import { EventEmitter, stub, TabInputText, Uri, window, workspace } from "./stubs/vscode";
 
 class FakeQuickPick {
 	title = "";
@@ -90,5 +90,23 @@ describe("pickContextFiles", () => {
 		files.resolve([Uri.file(path.resolve("/work/a.ts"))]);
 		await tick();
 		assert.deepEqual(picker.items, []);
+	});
+
+	it("splits Windows paths returned by asRelativePath for files outside a workspace folder", async () => {
+		const outside = Uri.from({ scheme: "file", path: "/c:/Users/dev/notes.txt" });
+		const patchedTabGroups = (window as unknown as { tabGroups: { all: unknown[] } }).tabGroups;
+		patchedTabGroups.all = [{ tabs: [{ input: new TabInputText(outside) }] }];
+		stub.on("workspace.asRelativePath", () => "C:\\Users\\dev\\notes.txt");
+		patched.workspace.findFiles = () => Promise.resolve([]);
+		const picked = pickContextFiles(logger);
+		await tick();
+		const items = picker.items as Array<{ label: string; description?: string }>;
+		const noteItem = items.find(item => item.label === "notes.txt");
+		assert.deepEqual(noteItem && { label: noteItem.label, description: noteItem.description }, {
+			label: "notes.txt",
+			description: "C:\\Users\\dev",
+		});
+		picker.hide();
+		await picked;
 	});
 });

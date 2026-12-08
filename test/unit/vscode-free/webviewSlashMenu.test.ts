@@ -246,4 +246,19 @@ describe("Composer slash command autocomplete", () => {
 		composer.input.dispatchEvent(event("blur"));
 		assert.equal(isOpen(), false);
 	});
+
+	it("keeps input focus on menu mousedown and leaves Alt+Enter for composer actions", () => {
+		type("/zzz");
+		const menuDown = event("mousedown");
+		listbox()?.dispatchEvent(menuDown);
+		assert.equal(menuDown.defaultPrevented, true);
+		composer.setStatus({ busy: true, unavailable: false });
+		type("/mo");
+		key("Enter", { altKey: true });
+		assert.equal(composer.input.value, "/mo");
+		assert.deepEqual(
+			api.postedOf("send").map(send => [send.mode, send.text]),
+			[["followUp", "/mo"]],
+		);
+	});
 });

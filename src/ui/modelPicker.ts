@@ -33,7 +33,9 @@ export async function pickModel(service: OmpServiceApi, preferences: ModelPrefer
 	picker.matchOnDescription = true;
 	picker.matchOnDetail = true;
 
+	let closed = false;
 	const render = () => {
+		if (closed) return;
 		const { favorites, favoritesOnly, recentOnly } = preferences;
 		const filters = [favoritesOnly ? "Favorites" : "", recentOnly ? "Recent" : ""].filter(Boolean);
 		picker.title = filters.length > 0 ? `Select Model (${filters.join(", ")})` : "Select Model";
@@ -63,11 +65,16 @@ export async function pickModel(service: OmpServiceApi, preferences: ModelPrefer
 	return new Promise<void>((resolve, reject) => {
 		let accepted: ModelItem | undefined;
 		let failure: { error: unknown } | undefined;
-		const run = (action: () => Promise<void>) =>
-			action().then(undefined, error => {
+		const pending = new Set<Promise<void>>();
+		const run = (action: () => Promise<void>) => {
+			const task = action().then(undefined, error => {
 				failure ??= { error };
-				picker.hide();
+				if (!closed) picker.hide();
 			});
+			pending.add(task);
+			void task.finally(() => pending.delete(task));
+			return task;
+		};
 		const subscriptions = [
 			picker.onDidTriggerButton(button =>
 				run(async () => {
@@ -94,13 +101,16 @@ export async function pickModel(service: OmpServiceApi, preferences: ModelPrefer
 				picker.hide();
 			}),
 			picker.onDidHide(() => {
+				closed = true;
 				for (const subscription of subscriptions) subscription.dispose();
 				picker.dispose();
-				if (failure) reject(failure.error);
-				else if (accepted?.model && accepted.key) {
-					const { model, key } = accepted;
-					resolve(preferences.recordPicked(key).then(() => service.setModel(model.provider, model.id)));
-				} else resolve();
+				void Promise.allSettled([...pending]).then(() => {
+					if (failure) reject(failure.error);
+					else if (accepted?.model && accepted.key) {
+						const { model, key } = accepted;
+						resolve(preferences.recordPicked(key).then(() => service.setModel(model.provider, model.id)));
+					} else resolve();
+				});
 			}),
 		];
 		render();

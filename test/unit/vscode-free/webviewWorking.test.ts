@@ -215,4 +215,22 @@ describe("webview working row", () => {
 		assert.equal(line?.textContent, "Worked 1m 12s · 12.3k in · 2.1k out · $0.0123");
 		assert.ok(line?.nextElementSibling === row(), "the working row stays last");
 	});
+
+	it("ends the local send when an idle session snapshot arrives before sendResult", () => {
+		const id = send("/rules");
+		app.handle({ type: "session", session: session({ phase: "idle" }) });
+		app.handle({ type: "sendResult", id, ok: true });
+		assert.equal(shown(), false);
+	});
+
+	it("drops a pending local send on reset when unavailable or switching sessions", () => {
+		send("hi");
+		app.handle(reset({ session: session({ sessionId: "s1" }), unavailable: "OMP stopped" }));
+		assert.equal(shown(), false);
+
+		app.handle(reset({ session: session({ sessionId: "s1" }) }));
+		send("hello");
+		app.handle(reset({ session: session({ sessionId: "s2" }) }));
+		assert.equal(shown(), false);
+	});
 });

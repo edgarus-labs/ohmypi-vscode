@@ -155,6 +155,28 @@ describe("ChangeModel", () => {
 		assert.equal(model.hasBaseline(outside), false);
 	});
 
+	it("does not read or track paths escaping through a symlink or junction", async () => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-cm-link-"));
+		const ws = path.join(base, "ws");
+		const ext = path.join(base, "ext");
+		fs.mkdirSync(ws);
+		fs.mkdirSync(ext);
+		const link = path.join(ws, "link");
+		fs.symlinkSync(ext, link, process.platform === "win32" ? "junction" : "dir");
+		const escaped = path.join(link, "secret.txt");
+		try {
+			const fake = disk({ [escaped]: "before" });
+			const model = new ChangeModel(fake.read, memoryLogger());
+			await model.apply(start("t1", "edit", { path: escaped }), { cwd: ws, roots: [ws] });
+			fake.files.set(escaped, "after");
+			await model.apply(end("t1", "edit", { path: escaped }, { path: escaped, oldText: "before" }), { cwd: ws, roots: [ws] });
+			assert.deepEqual(fake.reads, []);
+			assert.deepEqual(model.changes, []);
+		} finally {
+			fs.rmSync(base, { recursive: true, force: true });
+		}
+	});
+
 	it("tracks paths inside any workspace root", async () => {
 		const other = path.resolve("/work/other");
 		const fake = disk({ [path.join(other, "b.ts")]: "b" });
@@ -263,6 +285,31 @@ describe("ChangeModel", () => {
 			await model.apply(start("t2", "edit", { path: "b.ts" }), scope);
 			assert.equal(model.baseline(file("a.ts")), "aaaaaa");
 			assert.equal(model.hasBaseline(file("b.ts")), false);
+		});
+
+		it("enforces the memory limit when a reported oldText replaces a smaller start snapshot", async () => {
+			const fake = disk({ [file("a.ts")]: "aa" });
+			const logger = memoryLogger();
+			const model = new ChangeModel(fake.read, logger, 10);
+			await model.apply(start("t1", "edit", { path: "a.ts" }), scope);
+			fake.files.set(file("a.ts"), "now");
+			await model.apply(end("t1", "edit", { path: "a.ts" }, { path: file("a.ts"), oldText: "x".repeat(20) }), scope);
+			assert.equal(model.baseline(file("a.ts")), "aa");
+			assert.match(logger.text("warn"), /limit/);
+		});
+
+		it("deduplicates Windows paths across argPaths and details regardless of letter case", async function () {
+			if (process.platform !== "win32") this.skip();
+			const lower = path.join(cwd, "CaseFile.ts");
+			const upper = lower.toUpperCase();
+			const fake = disk({ [lower]: "one\n", [upper]: "one\n" });
+			const model = new ChangeModel(fake.read, memoryLogger());
+			await model.apply(start("t1", "edit", { path: lower }), scope);
+			fake.files.set(lower, "two\n");
+			fake.files.set(upper, "two\n");
+			await model.apply(end("t1", "edit", { path: lower }, { path: upper, oldText: "one\n" }), scope);
+			assert.deepEqual(model.changes, [{ path: lower, status: "M", added: 1, removed: 1 }]);
+			assert.equal(fake.reads.filter(p => p.toLowerCase() === lower.toLowerCase()).length, 2);
 		});
 	});
 });

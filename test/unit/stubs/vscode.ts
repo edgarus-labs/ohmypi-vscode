@@ -36,8 +36,10 @@ export const stub = {
 		tabGroups.all = [];
 		workspace.workspaceFolders = undefined;
 		workspace.isTrusted = true;
+		workspace.textDocuments = [];
 		trustGranted.dispose();
 		debug.activeDebugSession = undefined;
+		debug.breakpoints = [];
 		taskProcessEnded.dispose();
 		taskEnded.dispose();
 	},
@@ -256,6 +258,18 @@ export enum DiagnosticSeverity {
 	Hint = 3,
 }
 
+export enum EndOfLine {
+	LF = 1,
+	CRLF = 2,
+}
+
+export enum FileType {
+	Unknown = 0,
+	File = 1,
+	Directory = 2,
+	SymbolicLink = 64,
+}
+
 export class TabInputText {
 	constructor(readonly uri: Uri) {}
 }
@@ -275,10 +289,72 @@ export class Position {
 }
 
 export class Range {
+	readonly start: Position;
+	readonly end: Position;
+
+	constructor(start: Position, end: Position);
+	constructor(startLine: number, startCharacter: number, endLine: number, endCharacter: number);
+	constructor(startOrLine: Position | number, endOrChar: Position | number, endLine?: number, endCharacter?: number) {
+		if (typeof startOrLine === "number") {
+			this.start = new Position(startOrLine, endOrChar as number);
+			this.end = new Position(endLine!, endCharacter!);
+		} else {
+			this.start = startOrLine;
+			this.end = endOrChar as Position;
+		}
+	}
+}
+
+export class Location {
+	readonly range: Range;
+
 	constructor(
-		readonly start: Position,
-		readonly end: Position,
+		readonly uri: Uri,
+		rangeOrPosition: Range | Position,
+	) {
+		this.range = rangeOrPosition instanceof Range ? rangeOrPosition : new Range(rangeOrPosition, rangeOrPosition);
+	}
+}
+
+export class Breakpoint {
+	constructor(
+		readonly enabled = true,
+		readonly condition?: string,
+		readonly hitCondition?: string,
+		readonly logMessage?: string,
 	) {}
+}
+
+export class SourceBreakpoint extends Breakpoint {
+	constructor(
+		readonly location: Location,
+		enabled = true,
+		condition?: string,
+		hitCondition?: string,
+		logMessage?: string,
+	) {
+		super(enabled, condition, hitCondition, logMessage);
+	}
+}
+
+export class FunctionBreakpoint extends Breakpoint {
+	constructor(
+		readonly functionName: string,
+		enabled = true,
+		condition?: string,
+		hitCondition?: string,
+		logMessage?: string,
+	) {
+		super(enabled, condition, hitCondition, logMessage);
+	}
+}
+
+export class WorkspaceEdit {
+	readonly replacements: Array<{ uri: Uri; range: Range; newText: string }> = [];
+
+	replace(uri: Uri, range: Range, newText: string): void {
+		this.replacements.push({ uri, range, newText });
+	}
 }
 
 /** Like VS Code: `code` names the failure, e.g. `FileNotFound`. */
@@ -350,6 +426,7 @@ export const commands = {
 export const workspace = {
 	workspaceFolders: undefined as unknown,
 	isTrusted: true,
+	textDocuments: [] as unknown[],
 	onDidGrantWorkspaceTrust: (listener: () => unknown): Disposable => trustGranted.event(listener),
 	/** `inspect(key)` answers through the `"workspaceConfiguration.inspect"` handler, called with `"<section>.<key>"` and `scope`. */
 	getConfiguration(section?: string, scope?: unknown) {
@@ -365,10 +442,11 @@ export const workspace = {
 	asRelativePath: recorded("workspace.asRelativePath"),
 	getWorkspaceFolder: recorded("workspace.getWorkspaceFolder"),
 	openTextDocument: thenable("workspace.openTextDocument"),
+	applyEdit: thenable("workspace.applyEdit"),
 	/** Without a handler: an empty result. */
 	findFiles: (...args: unknown[]): Promise<unknown> => Promise.resolve(record("workspace.findFiles", args) ?? []),
 	/** Without a handler `stat` resolves, i.e. every file exists. */
-	fs: { stat: thenable("workspace.fs.stat") },
+	fs: { stat: thenable("workspace.fs.stat"), readFile: thenable("workspace.fs.readFile") },
 };
 
 export const languages = {
@@ -402,8 +480,11 @@ export const tasks = {
 
 export const debug = {
 	activeDebugSession: undefined as unknown,
+	breakpoints: [] as unknown[],
 	startDebugging: thenable("debug.startDebugging"),
 	stopDebugging: thenable("debug.stopDebugging"),
+	addBreakpoints: recorded("debug.addBreakpoints"),
+	removeBreakpoints: recorded("debug.removeBreakpoints"),
 	registerDebugAdapterTrackerFactory: (...args: unknown[]): Disposable => {
 		record("debug.registerDebugAdapterTrackerFactory", args);
 		return new Disposable(() => record("debug.registerDebugAdapterTrackerFactory.dispose", args));

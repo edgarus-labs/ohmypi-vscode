@@ -60,6 +60,9 @@ function providerSection(provider: ProviderUsage): HTMLElement {
 	return section;
 }
 
+const FOCUSABLE_SELECTOR =
+	'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
  * Rate limits per provider in a popup over the transcript, from OMP's `/usage`. Every open and every Refresh
  * reloads; a Refresh while loading is ignored, and a result for an earlier request is dropped. Escape, Close
@@ -77,6 +80,18 @@ export class UsagePopup {
 	#loading: string | undefined;
 	#sequence = 0;
 
+	readonly #onKeydown = (event: KeyboardEvent) => {
+		if (!this.#open) return;
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			this.close();
+		} else if (event.key === "Tab") {
+			event.stopPropagation();
+			this.#trapFocus(event);
+		}
+	};
+
 	/** Shows inside `host` (the transcript area); `onClose` returns focus to the input. */
 	constructor(host: HTMLElement, post: (message: WebviewMessage) => void, onClose: () => void) {
 		this.#host = host;
@@ -84,7 +99,7 @@ export class UsagePopup {
 		this.#onClose = onClose;
 		this.#panel = h(
 			"div",
-			{ class: "usage-popup", attrs: { role: "dialog", "aria-label": "Usage", tabindex: "-1" } },
+			{ class: "usage-popup", attrs: { role: "dialog", "aria-modal": "true", "aria-label": "Usage", tabindex: "-1" } },
 			h(
 				"div",
 				{ class: "usage-popup-bar" },
@@ -104,12 +119,7 @@ export class UsagePopup {
 			this.#body,
 		);
 		this.#overlay = h("div", { class: "usage-overlay" }, h("div", { class: "usage-scrim", onClick: () => this.close() }), this.#panel);
-		this.#overlay.addEventListener("keydown", event => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			event.stopPropagation();
-			this.close();
-		});
+		this.#overlay.addEventListener("keydown", this.#onKeydown);
 	}
 
 	toggle(): void {
@@ -121,6 +131,7 @@ export class UsagePopup {
 		if (!this.#open) return false;
 		this.#open = false;
 		this.#loading = undefined;
+		document.removeEventListener("keydown", this.#onKeydown);
 		this.#overlay.remove();
 		this.#onClose();
 		return true;
@@ -142,8 +153,25 @@ export class UsagePopup {
 	#show(): void {
 		this.#open = true;
 		this.#host.append(this.#overlay);
+		document.addEventListener("keydown", this.#onKeydown);
 		this.#panel.focus();
 		this.#load();
+	}
+
+	#trapFocus(event: KeyboardEvent): void {
+		const focusables = [...this.#panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)];
+		if (focusables.length === 0) {
+			event.preventDefault();
+			this.#panel.focus();
+			return;
+		}
+		const first = focusables[0];
+		const last = focusables[focusables.length - 1];
+		const active = document.activeElement;
+		const index = active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+		event.preventDefault();
+		if (event.shiftKey) (index <= 0 ? last : focusables[index - 1]).focus();
+		else (index < 0 || index === focusables.length - 1 ? first : focusables[index + 1]).focus();
 	}
 
 	#load(): void {

@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
-import { isWithinRoots, resolveToolPath } from "./changePaths";
+import { isWithinRealRoots, resolveToolPath } from "./changePaths";
 
-/** OMP's working directory and every workspace folder: where tool paths are trusted. */
+/** OMP's working directory and every local workspace folder: where tool paths are trusted. */
 export function workspaceRoots(cwd: string): string[] {
-	return [cwd, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath)];
+	return [cwd, ...(vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === "file").map(folder => folder.uri.fsPath)];
 }
 
 /**
@@ -11,7 +11,7 @@ export function workspaceRoots(cwd: string): string[] {
  * otherwise only after the user confirms (opening reads the file, and a UNC path reaches the network).
  */
 export async function confirmToolFile(filePath: string, cwd: string): Promise<boolean> {
-	if (isWithinRoots(filePath, workspaceRoots(cwd))) return true;
+	if (isWithinRealRoots(filePath, workspaceRoots(cwd))) return true;
 	const choice = await vscode.window.showWarningMessage(
 		`${filePath} is outside the workspace. Open it anyway?`,
 		{ modal: true, detail: "The path comes from OMP's tool output." },
@@ -20,11 +20,11 @@ export async function confirmToolFile(filePath: string, cwd: string): Promise<bo
 	return choice === "Open";
 }
 
-/** Whether `filePath` exists; failures other than a missing file are rethrown. */
+/** Whether `filePath` exists as a non-directory entry; failures other than a missing file are rethrown. */
 export async function exists(filePath: string): Promise<boolean> {
 	try {
-		await vscode.workspace.fs.stat(vscode.Uri.file(filePath));
-		return true;
+		const stat = await vscode.workspace.fs.stat(vscode.Uri.file(filePath));
+		return stat === undefined || (stat.type & vscode.FileType.Directory) === 0;
 	} catch (error) {
 		if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") return false;
 		throw error;

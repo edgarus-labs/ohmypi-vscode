@@ -1,4 +1,4 @@
-import { isWithinRoots, resolveToolPath } from "../changePaths";
+import { isWithinRealRoots, resolveToolPath } from "../changePaths";
 
 /** Where tool paths resolve (`cwd`) and the roots they must lie in. */
 export interface WorkspaceScope {
@@ -19,6 +19,10 @@ export class ToolArguments {
 	constructor(values: Record<string, unknown>, scope: WorkspaceScope) {
 		this.#values = values;
 		this.#scope = scope;
+	}
+
+	get roots(): readonly string[] {
+		return this.#scope.roots;
 	}
 
 	/** A string that must be present and, unless `allowEmpty`, not blank. */
@@ -88,7 +92,7 @@ export class ToolArguments {
 	#inside(name: string, raw: string): string {
 		const full = resolveToolPath(raw, this.#scope.cwd);
 		if (full === undefined) throw new Error(`'${name}' is not a local file path: ${raw}`);
-		if (!isWithinRoots(full, this.#scope.roots)) throw new Error(`'${name}' must be inside the workspace (${this.#scope.cwd}): ${full}`);
+		if (!isWithinRealRoots(full, this.#scope.roots)) throw new Error(`'${name}' must be inside the workspace (${this.#scope.cwd}): ${full}`);
 		return full;
 	}
 

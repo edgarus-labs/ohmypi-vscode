@@ -260,4 +260,33 @@ describe("OmpProcess (fake-omp child process)", function () {
 			/omp\.cmd runs through cmd\.exe, which cannot run in the UNC folder \\\\localhost\\C\$\\Windows\\Temp; set omp\.executablePath to omp\.exe/,
 		);
 	});
+
+	it("launches a .cmd launcher in a path containing '=' and rejects newline characters in cmd arguments", function () {
+		if (process.platform !== "win32") this.skip();
+		const eqDir = path.join(sessionDir, "tools=1");
+		fs.mkdirSync(eqDir);
+		const launcher = writeNodeLauncher(eqDir, "omp", FAKE_OMP_SCRIPT);
+		const logger = memoryLogger();
+		const proc = new OmpProcess({
+			executable: launcher,
+			args: ["--profile", "a=b"],
+			cwd: sessionDir,
+			env: { ...process.env, FAKE_OMP_SESSION_DIR: sessionDir },
+			logger,
+		});
+		started.push(proc);
+		assert.throws(() => new OmpProcess({ executable: launcher, args: ["a\nb"], cwd: sessionDir, logger }), /newline/);
+		return waitFor(() => logger.text("debug").includes("fake-omp started"), 5000, "start with =").then(() => {
+			const logged = /args (\[.*\])/.exec(logger.text("debug"))![1];
+			assert.deepEqual(JSON.parse(logged), ["--mode", "rpc-ui", "--profile", "a=b"]);
+		});
+	});
+
+	it("does not wait for the shutdown grace period when spawn fails asynchronously", async () => {
+		const logger = memoryLogger();
+		const proc = new OmpProcess({ executable: path.join(sessionDir, "missing-omp"), args: [], cwd: sessionDir, logger });
+		const startedAt = Date.now();
+		await proc.shutdown(2000);
+		assert.ok(Date.now() - startedAt < 500, `shutdown waited ${Date.now() - startedAt} ms`);
+	});
 });

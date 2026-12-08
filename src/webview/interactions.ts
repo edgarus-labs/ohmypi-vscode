@@ -1,6 +1,19 @@
 import type { InteractionRequest, InteractionResponse } from "../omp/api";
 import { type AskQuestionState, buildAskAnswers } from "./ask";
 import { h } from "./dom";
+import {
+	answersWithList,
+	buildFormData,
+	type ChoiceField,
+	type FieldState,
+	type FormBlock,
+	type FormCard,
+	type FormField,
+	formTitle,
+	type ParsedForm,
+	parseHtmlForm,
+	type TextField,
+} from "./form";
 import type { PendingInteraction, WebviewMessage } from "./protocol";
 
 type Respond = (id: string, response: InteractionResponse) => void;
@@ -65,7 +78,146 @@ function renderAsk(request: Extract<InteractionRequest, { kind: "ask" }>, respon
 	return [...fields, actions(h("button", { class: "primary", onClick: submit }, "Submit"), cancelButton(request.id, respond))];
 }
 
-function renderBody(request: InteractionRequest, respond: Respond): HTMLElement[] {
+function renderFormBlock(block: FormBlock, renderField: (field: FormField) => HTMLElement): HTMLElement | null {
+	switch (block.kind) {
+		case "text":
+			return h("div", { class: block.heading ? "form-heading" : "form-prose" }, block.text);
+		case "pre":
+			return h("pre", { class: "form-pre" }, block.text);
+		case "list":
+			return h(block.ordered ? "ol" : "ul", { class: "form-list" }, ...block.items.map(item => h("li", undefined, item)));
+		case "table":
+			return h(
+				"table",
+				{ class: "form-table" },
+				...block.rows.map((row, index) => h("tr", undefined, ...row.map(cell => h(index < block.headerRows ? "th" : "td", undefined, cell)))),
+			);
+		case "image":
+			// Only inline images are shown: the page's content policy allows no other source.
+			return block.src.startsWith("data:image/")
+				? h("img", { class: "form-image", attrs: { src: block.src, alt: block.alt } })
+				: block.alt
+					? h("div", { class: "form-prose" }, block.alt)
+					: null;
+		case "field":
+			return renderField(block.field);
+	}
+}
+
+function renderForm(request: Extract<InteractionRequest, { kind: "form" }>, form: ParsedForm, respond: Respond): HTMLElement[] {
+	const prefix = `form-${request.id}`;
+	const readers: Array<() => FieldState> = [];
+	const errorSlots: HTMLElement[] = [];
+	const firstControls: HTMLElement[] = [];
+	const cardReaders: Array<() => boolean | undefined> = [];
+	const submit = () => {
+		const { data, errors } = buildFormData(form, { fields: readers.map(read => read()), cards: cardReaders.map(read => read()) });
+		errorSlots.forEach((slot, index) => {
+			const message = errors.get(index);
+			slot.textContent = message ?? "";
+			slot.hidden = message === undefined;
+		});
+		if (errors.size > 0) {
+			firstControls[Math.min(...errors.keys())]?.focus();
+			return;
+		}
+		respond(request.id, { kind: "data", data: { ...data } });
+	};
+	const onEnter = (control: HTMLInputElement) =>
+		control.addEventListener("keydown", event => {
+			if (event.key === "Enter" && !event.isComposing) {
+				event.preventDefault();
+				submit();
+			}
+		});
+	const renderChoice = (field: ChoiceField, index: number): HTMLElement => {
+		const name = `${prefix}-${index}`;
+		const type = field.multi ? "checkbox" : "radio";
+		const inputs = field.options.map(option => {
+			const control = h("input", { attrs: { type, name, value: option.value } });
+			control.checked = option.checked;
+			control.disabled = option.disabled;
+			return { option, control };
+		});
+		const other = field.other ? h("input", { class: "text", attrs: { type: "text", placeholder: "Other…", "aria-label": "Other" } }) : undefined;
+		if (other) {
+			onEnter(other);
+			if (!answersWithList(field)) {
+				other.addEventListener("input", () => {
+					if (other.value.trim()) for (const { control } of inputs) control.checked = false;
+				});
+				for (const { control } of inputs) control.addEventListener("change", () => (other.value = ""));
+			}
+		}
+		readers[index] = () => ({
+			selected: inputs.filter(({ control }) => control.checked).map(({ option }) => option.value),
+			custom: other?.value ?? "",
+			text: "",
+		});
+		firstControls[index] = (inputs.find(({ control }) => !control.disabled)?.control ?? other) as HTMLElement;
+		return h(
+			"div",
+			{ class: "form-field" },
+			...inputs.map(({ option, control }) =>
+				h("label", { class: "ask-option" }, control, h("span", { class: "ask-option-text" }, h("span", { class: "ask-option-label" }, option.label))),
+			),
+			other,
+		);
+	};
+	const renderText = (field: TextField, index: number): HTMLElement => {
+		const control: HTMLInputElement | HTMLTextAreaElement = field.multiline
+			? h("textarea", { class: "input", attrs: { rows: String(field.rows), placeholder: field.placeholder, "aria-label": field.label || field.name } })
+			: h("input", { class: "text", attrs: { type: "text", placeholder: field.placeholder, autocomplete: "off", "aria-label": field.label || field.name } });
+		control.value = field.value;
+		if (!field.multiline) onEnter(control as HTMLInputElement);
+		readers[index] = () => ({ selected: [], custom: "", text: control.value });
+		firstControls[index] = control;
+		return h("div", { class: "form-field" }, field.label ? h("div", { class: "form-field-label" }, field.label) : null, control);
+	};
+	const renderField = (field: FormField): HTMLElement => {
+		const index = form.fields.indexOf(field);
+		const body = field.kind === "choice" ? renderChoice(field, index) : renderText(field, index);
+		const error = h("div", { class: "form-error", attrs: { role: "alert" } });
+		error.hidden = true;
+		errorSlots[index] = error;
+		return h("div", undefined, body, error);
+	};
+	const renderCard = (card: FormCard, index: number): HTMLElement => {
+		const name = `${prefix}-card-${index}`;
+		const choices = [
+			{ label: card.yes, value: true as boolean | undefined },
+			{ label: card.no, value: false as boolean | undefined },
+			{ label: "Skip", value: undefined },
+		].map(choice => {
+			const control = h("input", { attrs: { type: "radio", name, value: String(choice.value) } });
+			control.checked = choice.value === undefined;
+			return { ...choice, control };
+		});
+		cardReaders[index] = () => choices.find(choice => choice.control.checked)?.value;
+		return h(
+			"div",
+			{ class: "form-card" },
+			...card.blocks.map(block => renderFormBlock(block, renderField)),
+			h(
+				"div",
+				{ class: "form-card-actions" },
+				...choices.map(choice =>
+					h("label", { class: "ask-option" }, choice.control, h("span", { class: "ask-option-text" }, h("span", { class: "ask-option-label" }, choice.label))),
+				),
+			),
+		);
+	};
+	const sections = form.sections.map(section => {
+		const blocks = section.blocks.map(block => renderFormBlock(block, renderField));
+		return section.title
+			? h("fieldset", { class: "ask-question form-section" }, h("legend", undefined, section.title), ...blocks)
+			: h("div", { class: "form-section" }, ...blocks);
+	});
+	const cards = form.cards.map(renderCard);
+	return [...sections, ...cards, actions(h("button", { class: "primary", onClick: submit }, "Submit"), cancelButton(request.id, respond))];
+}
+
+function renderBody(request: InteractionRequest, respond: Respond, form: ParsedForm | undefined): HTMLElement[] {
 	switch (request.kind) {
 		case "confirm":
 			return [
@@ -122,6 +274,8 @@ function renderBody(request: InteractionRequest, respond: Respond): HTMLElement[
 		}
 		case "ask":
 			return renderAsk(request, respond);
+		case "form":
+			return renderForm(request, form ?? parseHtmlForm(request.html), respond);
 	}
 }
 
@@ -186,7 +340,15 @@ export class InteractionsView {
 		let el: HTMLElement;
 		let title: string;
 		try {
-			title = request.kind === "ask" ? (request.questions.length === 1 ? "Question" : `${request.questions.length} questions`) : request.title;
+			const form = request.kind === "form" ? parseHtmlForm(request.html) : undefined;
+			title =
+				request.kind === "ask"
+					? request.questions.length === 1
+						? "Question"
+						: `${request.questions.length} questions`
+					: request.kind === "form"
+						? formTitle(form ?? parseHtmlForm(request.html))
+						: request.title;
 			const titleId = `interaction-title-${++this.#titleSequence}`;
 			el = h(
 				"div",
@@ -198,7 +360,7 @@ export class InteractionsView {
 					h("span", { class: "spacer" }),
 					h("span", { class: "countdown meta" }),
 				),
-				...renderBody(request, (id, response) => this.#respond(id, response)),
+				...renderBody(request, (id, response) => this.#respond(id, response), form),
 			);
 		} catch (error) {
 			this.remove(request.id);

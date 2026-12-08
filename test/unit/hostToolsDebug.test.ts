@@ -103,6 +103,23 @@ describe("debug session tracking", () => {
 		);
 	});
 
+	it("restores the prior stop when waitAfter's action rejects", async () => {
+		sessions.onMessage("s1", stopped(7));
+		await assert.rejects(
+			sessions.waitAfter(() => Promise.reject(new Error("resume failed")), 1000, signal(), "s1"),
+			/resume failed/,
+		);
+		assert.deepEqual(sessions.stopped(), [{ session: main, stop: { threadId: 7, reason: "breakpoint" } }]);
+	});
+
+	it("ignores duplicate end notifications for an already ended session", async () => {
+		sessions.onMessage("s1", { type: "event", event: "exited" });
+		const pending = sessions.waitAfter(async () => undefined, 30, signal());
+		await tick();
+		sessions.onEnded("s1");
+		assert.deepEqual(await pending, { kind: "running" });
+	});
+
 	it("resolves the end wait once every tracked session and every listed one ended, ignoring stops", async () => {
 		let settled = false;
 		const ended = sessions

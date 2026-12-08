@@ -16,7 +16,11 @@ type AssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
 function renderUser(item: UserItem, ctx: RenderContext): HTMLElement {
 	const parts = splitUserMessage(item.text);
 	const fileChips = parts.files.map(file =>
-		h("button", { class: "chip file", title: `Open ${file}`, onClick: () => ctx.post({ type: "openFile", path: file }) }, `@${file}`),
+		h(
+			"button",
+			{ class: "chip file", title: `Open ${file}`, onClick: () => ctx.post({ type: "openFile", path: file }) },
+			h("span", { class: "chip-label" }, `@${file}`),
+		),
 	);
 	return h(
 		"div",
