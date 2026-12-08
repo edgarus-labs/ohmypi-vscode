@@ -46,9 +46,17 @@ jobs:
           path: dist-vsix/${{ steps.vsix.outputs.name }}
           if-no-files-found: error
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist-vsix/${{ steps.vsix.outputs.name }}
-          fail_on_unmatched_files: true
-          draft: true
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VSIX_PATH: dist-vsix/${{ steps.vsix.outputs.name }}
+        run: |
+          test -f "$VSIX_PATH"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$VSIX_PATH" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$VSIX_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --generate-notes \
+              --verify-tag
+          fi
