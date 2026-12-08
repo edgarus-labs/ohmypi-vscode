@@ -370,7 +370,7 @@ describe("ChatView", () => {
 
 		it("refuses to open links that are not web or mail links", async () => {
 			const webview = await ready();
-			for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.files.delete", "not a url", 7]) {
+			for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.files.delete", "http:///foo", "https:foo", "not a url", 7]) {
 				webview.receive({ type: "openExternal", url } as unknown as WebviewMessage);
 			}
 			await settle();
@@ -380,7 +380,7 @@ describe("ChatView", () => {
 					.text("warn")
 					.split("\n")
 					.filter(line => line.includes("Not opening")).length,
-				5,
+				7,
 				logger.text("warn"),
 			);
 		});
@@ -462,6 +462,9 @@ describe("ChatView", () => {
 				{ ...valid, text: { toString: () => "hello" } },
 				{ ...valid, attachments: "a.ts" },
 				{ ...valid, mode: "now" },
+				{ ...valid, attachments: [null] },
+				{ ...valid, attachments: [{ id: "a1", kind: "file", label: "a.ts" }] },
+				{ ...valid, attachments: [{ id: "a2", kind: "image", label: "x", data: 123, mimeType: "image/png" }] },
 			]) {
 				webview.receive(message as unknown as WebviewMessage);
 			}
@@ -473,9 +476,25 @@ describe("ChatView", () => {
 					.text("warn")
 					.split("\n")
 					.filter(line => line.includes("Ignoring a prompt")).length,
-				4,
+				7,
 				logger.text("warn"),
 			);
+		});
+
+		it("does not leak an unhandled rejection when showPending throws while ensureService rejects", async () => {
+			const rejections: unknown[] = [];
+			const onRejection = (reason: unknown) => rejections.push(reason);
+			process.on("unhandledRejection", onRejection);
+			try {
+				const failure = deferred<OmpServiceApi>();
+				host.ensureService = () => failure.promise;
+				await assert.rejects(chat.send("hi", "auto", false, [{ id: "x", kind: "file", label: "x" } as never]));
+				failure.reject(new Error("OMP unavailable"));
+				await settle();
+			} finally {
+				process.off("unhandledRejection", onRejection);
+			}
+			assert.deepEqual(rejections, []);
 		});
 	});
 

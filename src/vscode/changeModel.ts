@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import type { Logger, ToolExecutionEvent } from "../omp/api";
 import { toolArgPaths, toolResultFiles } from "../shared/toolFiles";
-import { isWithinRoots, lineDelta, pathKey, resolveToolPath } from "./changePaths";
+import { isWithinRealRoots, lineDelta, pathKey, resolveToolPath } from "./changePaths";
 
 export interface TrackedChange {
 	/** Absolute filesystem path. */
@@ -109,7 +109,7 @@ export class ChangeModel {
 	/** Tool calls that started and have not ended. */
 	private readonly running = new Set<string>();
 	/** Reads begun by {@link readAhead}, per tool call and path, until `apply` takes them. */
-	private readonly readsAhead = new Map<string, Map<string, Promise<Snapshot>>>();
+	private readonly readsAhead = new Map<string, PathMap<Promise<Snapshot>>>();
 	/** Characters held by `baselines`. */
 	private retainedChars = 0;
 	/** Bumped by `clear`, so an `apply` that was awaiting a read then drops its results. */
@@ -157,6 +157,12 @@ export class ChangeModel {
 		this.generation++;
 	}
 
+	/** Releases running tool locks when the OMP process stops or restarts without sending tool end events. */
+	clearRunning(): void {
+		this.running.clear();
+		this.readsAhead.clear();
+	}
+
 	/**
 	 * Starts reading the files a starting tool names as soon as its event arrives. Events are applied
 	 * one after another, and OMP may write a file while earlier events are still being applied, so a
@@ -164,10 +170,12 @@ export class ChangeModel {
 	 */
 	readAhead(event: ToolExecutionEvent, scope: ChangeScope): void {
 		if (event.phase !== "start" || READ_ONLY_TOOLS.has(event.name)) return;
-		const reads = new Map<string, Promise<Snapshot>>();
+		const reads = new PathMap<Promise<Snapshot>>();
 		for (const raw of toolArgPaths(event.args)) {
 			const filePath = resolveToolPath(raw, scope.cwd);
-			if (filePath !== undefined && isWithinRoots(filePath, scope.roots) && !this.baselines.has(filePath)) reads.set(filePath, this.read(filePath));
+			if (filePath !== undefined && isWithinRealRoots(filePath, scope.roots) && !this.baselines.has(filePath) && !reads.has(filePath)) {
+				reads.set(filePath, this.read(filePath));
+			}
 		}
 		if (reads.size > 0) this.readsAhead.set(event.toolCallId, reads);
 	}
@@ -181,7 +189,7 @@ export class ChangeModel {
 		if (READ_ONLY_TOOLS.has(event.name)) return result;
 		const resolve = (raw: string): string | undefined => {
 			const filePath = resolveToolPath(raw, scope.cwd);
-			if (filePath === undefined || isWithinRoots(filePath, scope.roots)) return filePath;
+			if (filePath === undefined || isWithinRealRoots(filePath, scope.roots)) return filePath;
 			this.logger.debug(`Not tracking ${filePath}: outside the workspace`);
 			return undefined;
 		};
@@ -201,20 +209,26 @@ export class ChangeModel {
 			return result;
 		}
 		this.running.delete(event.toolCallId);
-		const reported = new Map<string, string | undefined>();
+		const reported = new PathMap<string | undefined>();
 		for (const file of toolResultFiles(event.result?.details)) {
 			const resolved = resolve(file.path);
 			if (resolved && reported.get(resolved) === undefined) reported.set(resolved, file.oldText);
 		}
-		for (const [filePath, oldText] of reported) {
+		for (const filePath of reported.keys()) {
+			const oldText = reported.get(filePath);
 			if (typeof oldText !== "string" || this.baselineSource.get(filePath) !== event.toolCallId) continue;
+			const previous = this.baselines.get(filePath);
 			// No file at the start snapshot and an empty `oldText`: the call created the file.
-			if (oldText === "" && this.baselines.get(filePath) === null) continue;
+			if (oldText === "" && previous === null) continue;
+			if (oldText === previous) continue;
+			if (!this.admit(filePath, oldText, result, previous?.length ?? 0)) continue;
 			this.setBaseline(filePath, oldText);
 			result.baselinesChanged.push(filePath);
 		}
-		const candidates = new Set([...argPaths.filter(p => this.baselines.has(p)), ...reported.keys()]);
-		for (const filePath of candidates) {
+		const candidates = new PathMap<true>();
+		for (const p of argPaths) if (this.baselines.has(p)) candidates.set(p, true);
+		for (const p of reported.keys()) candidates.set(p, true);
+		for (const filePath of candidates.keys()) {
 			const current = await this.read(filePath);
 			if (generation !== this.generation) return { changesChanged: false, baselinesChanged: [] };
 			if (current === undefined) continue;
@@ -250,11 +264,12 @@ export class ChangeModel {
 	 * not being written by a running tool (a later touch snapshots them again). False when
 	 * the baselines of changed files alone leave no room.
 	 */
-	private admit(filePath: string, content: string | null, result: ApplyResult): boolean {
-		const size = content?.length ?? 0;
+	private admit(filePath: string, content: string | null, result: ApplyResult, replacingChars = 0): boolean {
+		const size = Math.max(0, (content?.length ?? 0) - replacingChars);
+		const targetKey = pathKey(filePath);
 		for (const candidate of this.baselines.keys()) {
 			if (this.retainedChars + size <= this.maxBaselineChars) return true;
-			if (this.byPath.has(candidate)) continue;
+			if (pathKey(candidate) === targetKey || this.byPath.has(candidate)) continue;
 			const source = this.baselineSource.get(candidate);
 			if (source !== undefined && this.running.has(source)) continue;
 			this.retainedChars -= this.baselines.get(candidate)?.length ?? 0;

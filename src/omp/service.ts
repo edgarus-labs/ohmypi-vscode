@@ -202,7 +202,7 @@ export class OmpService implements OmpServiceApi {
 
 	async setModel(provider: string, modelId: string): Promise<void> {
 		const model = await this.#request("set_model", { provider, modelId }, { timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS });
-		this.#store.update({ model: toModelView(model) });
+		this.#store.update({ model: toModelView(model), thinkingResolved: undefined });
 		await this.#refreshThinkingLevels();
 	}
 
@@ -275,7 +275,12 @@ export class OmpService implements OmpServiceApi {
 	async abort(): Promise<void> {
 		this.#tracker.abortRequested();
 		const subagents = this.#agentRegistry.agents.filter(agent => agent.id !== "main" && (agent.status === "running" || agent.status === "pending"));
-		await this.#request("abort");
+		try {
+			await this.#request("abort");
+		} catch (error) {
+			this.#tracker.abortFailed();
+			throw error;
+		}
 		await Promise.all(
 			subagents.map(({ id }) =>
 				this.#request("cancel_subagent", { subagentId: id }).catch(error => this.#logger.warn(`Cancelling subagent ${id} after abort failed`, error)),
@@ -286,12 +291,16 @@ export class OmpService implements OmpServiceApi {
 	async newSession(): Promise<void> {
 		const { cancelled } = await this.#request("new_session", {}, { timeoutMs: SESSION_COMMAND_TIMEOUT_MS });
 		if (cancelled) throw new Error("Creating a new session was cancelled by an OMP extension");
+		this.#tracker.resetSession();
+		this.#store.resetTurn();
 		await this.#loader.load(this.#requireClient());
 	}
 
 	async switchSession(sessionFile: string): Promise<void> {
 		const { cancelled } = await this.#request("switch_session", { sessionPath: sessionFile }, { timeoutMs: SESSION_COMMAND_TIMEOUT_MS });
 		if (cancelled) throw new Error("Switching sessions was cancelled by an OMP extension");
+		this.#tracker.resetSession();
+		this.#store.resetTurn();
 		await this.#loader.load(this.#requireClient());
 	}
 

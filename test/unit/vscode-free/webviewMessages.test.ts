@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import type { TranscriptItem } from "../../../src/omp/api";
 import { OpenStateStore, type RenderContext } from "../../../src/webview/context";
+import { listenForCodeCopy } from "../../../src/webview/markdown";
 import { TranscriptView } from "../../../src/webview/transcript";
 import { click, copied, settle, useDom } from "./webviewDom";
 
@@ -17,6 +18,7 @@ describe("transcript messages", () => {
 	beforeEach(() => {
 		const ctx: RenderContext = Object.assign(new OpenStateStore(), { post: () => {} });
 		view = new TranscriptView(ctx, () => {});
+		listenForCodeCopy(view.element);
 		document.body.append(view.element);
 	});
 
@@ -64,5 +66,28 @@ describe("transcript messages", () => {
 	it("titles the turn summary with the turn's token counts", () => {
 		view.upsert({ kind: "turn_summary", id: "s1", status: "completed", usage: { input: 1_200, output: 30, cacheRead: 15_000, cacheWrite: 0 } });
 		assert.equal(view.element.querySelector(".turn-summary")?.getAttribute("title"), "1,200 input · 15,000 cache read · 0 cache write · 30 output tokens");
+	});
+
+	it("updates text-only copy buttons with Copied or Copy failed and wraps file chip labels", async () => {
+		view.upsert({ kind: "user", id: "u1", text: "go\n\nAttached: @src/very-long-file-name.ts" });
+		const chip = view.element.querySelector(".item.user .chip.file .chip-label");
+		assert.equal(chip?.textContent, "@src/very-long-file-name.ts");
+
+		view.upsert(assistant({ text: "```ts\nconst x = 1;\n```", streaming: false, model: "m1" }));
+		const codeCopy = view.element.querySelector(".code-copy");
+		click(codeCopy);
+		await settle();
+		assert.equal(codeCopy?.getAttribute("data-copy-state"), "copied");
+		assert.equal(codeCopy?.textContent, "Copied");
+
+		Object.defineProperty(globalThis, "navigator", {
+			value: { clipboard: { writeText: () => Promise.reject(new Error("denied")) } },
+			configurable: true,
+			writable: true,
+		});
+		click(codeCopy);
+		await settle();
+		assert.equal(codeCopy?.getAttribute("data-copy-state"), "failed");
+		assert.equal(codeCopy?.textContent, "Copy failed");
 	});
 });

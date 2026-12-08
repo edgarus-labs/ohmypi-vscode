@@ -87,6 +87,20 @@ export class PromptTracker {
 		this.#update();
 	}
 
+	/** Clears a pending abort mark when the abort command itself failed. */
+	abortFailed(): void {
+		this.#aborting = false;
+		this.#update();
+	}
+
+	/** Clears session-scoped run/settle state when switching to or creating another session. */
+	resetSession(): void {
+		this.#runActive = false;
+		this.#settlePending = false;
+		this.#aborting = false;
+		this.#update();
+	}
+
 	/** The process went away: every open prompt resolves with `error`. */
 	terminate(error: string): void {
 		for (const id of [...this.#tickets.keys()]) this.#complete(id, { status: "error", error, sessionSettled: true });

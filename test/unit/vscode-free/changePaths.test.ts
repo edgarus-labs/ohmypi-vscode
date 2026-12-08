@@ -1,8 +1,9 @@
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { toolArgPaths, toolResultFiles } from "../../../src/shared/toolFiles";
-import { isWithinRoots, lineDelta, resolveToolPath } from "../../../src/vscode/changePaths";
+import { isWithinRealRoots, isWithinRoots, lineDelta, resolveToolPath } from "../../../src/vscode/changePaths";
 
 const cwd = path.resolve("/work/repo");
 
@@ -47,6 +48,34 @@ describe("isWithinRoots", () => {
 		assert.equal(isWithinRoots("\\\\?\\D:\\work\\repo\\a.ts", ["D:\\work\\repo"], path.win32), false);
 		assert.equal(isWithinRoots("\\\\.\\D:\\work\\repo\\a.ts", ["D:\\work\\repo"], path.win32), false);
 		assert.equal(isWithinRoots("\\\\server\\share\\repo\\a.ts", ["\\\\server\\share\\repo"], path.win32), true);
+	});
+});
+
+describe("isWithinRealRoots", () => {
+	let base: string;
+	let workspace: string;
+	let outside: string;
+
+	beforeEach(() => {
+		base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-real-roots-"));
+		workspace = path.join(base, "repo");
+		outside = path.join(base, "outside");
+		fs.mkdirSync(path.join(workspace, "sub"), { recursive: true });
+		fs.mkdirSync(outside, { recursive: true });
+	});
+
+	afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+	it("rejects paths escaping through a symlink or junction and allows real or non-existent paths inside", () => {
+		const escapeLink = path.join(workspace, "escape");
+		fs.symlinkSync(outside, escapeLink, process.platform === "win32" ? "junction" : "dir");
+		const internalTarget = path.join(workspace, "sub");
+		const internalLink = path.join(workspace, "alias");
+		fs.symlinkSync(internalTarget, internalLink, process.platform === "win32" ? "junction" : "dir");
+
+		assert.equal(isWithinRealRoots(path.join(escapeLink, "secret.txt"), [workspace]), false);
+		assert.equal(isWithinRealRoots(path.join(internalLink, "ok.txt"), [workspace]), true);
+		assert.equal(isWithinRealRoots(path.join(workspace, "sub", "new", "file.ts"), [workspace]), true);
 	});
 });
 

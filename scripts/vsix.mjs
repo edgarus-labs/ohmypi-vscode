@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createVSIX } from "@vscode/vsce";
 import { readVSIXPackage } from "@vscode/vsce/out/zip.js";
-import { releaseVersionMismatches, singleVsix, vsixFileName } from "./releaseVersion.ts";
+import { releaseVersionMismatches, singleVsix, staleVsixFiles, vsixFileName } from "./releaseVersion.ts";
 
 const outDir = "dist-vsix";
 const [command, tag] = process.argv.slice(2);
@@ -29,10 +29,13 @@ switch (command) {
 	case "name":
 		console.log(vsixFileName(packageVersion));
 		break;
-	case "package":
+	case "package": {
+		const targetFile = vsixFileName(packageVersion);
 		fs.mkdirSync(outDir, { recursive: true });
-		await createVSIX({ packagePath: path.join(outDir, vsixFileName(packageVersion)), dependencies: false });
+		await createVSIX({ packagePath: path.join(outDir, targetFile), dependencies: false });
+		for (const stale of staleVsixFiles(fs.readdirSync(outDir), targetFile)) fs.unlinkSync(path.join(outDir, stale));
 		break;
+	}
 	case "verify":
 		await verify(tag);
 		break;

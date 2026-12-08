@@ -19,6 +19,7 @@ class FakeService {
 	readonly onDidChangeConnection = this.connectionChanges.event;
 	readonly starts: Array<{ options: SessionBinding | undefined; done: Deferred<void> }> = [];
 	readonly restarts: Array<Deferred<void>> = [];
+	newSessions = 0;
 	stops = 0;
 	disposed = false;
 	/** While set, `stop()` waits for it. */
@@ -41,6 +42,10 @@ class FakeService {
 		this.stops++;
 		this.setConnection({ state: "stopped" });
 		await this.stopGate?.promise;
+	}
+
+	async newSession(): Promise<void> {
+		this.newSessions++;
 	}
 
 	dispose(): void {
@@ -387,5 +392,74 @@ describe("ServiceSupervisor", () => {
 		stub.grantTrust();
 		assert.equal(services.length, 1);
 		assert.equal(services[0].starts.length, 1);
+	});
+
+	it("shutdown awaits an in-flight stop triggered by recreate", async () => {
+		const service = await ready();
+		service.stopGate = deferred();
+		const recreated = supervisor.recreate();
+		await tick();
+		let shutdownResolved = false;
+		const shutDown = supervisor.shutdown().then(() => (shutdownResolved = true));
+		await tick();
+		assert.equal(shutdownResolved, false);
+		service.stopGate.resolve();
+		await Promise.all([recreated, shutDown]);
+		assert.equal(shutdownResolved, true);
+	});
+
+	it("does not return a stopped or replaced service from ensureService when recreate runs during start", async () => {
+		supervisor.initialize();
+		const first = services[0];
+		first.stopGate = deferred();
+		const ensured = supervisor.ensureService();
+		const recreated = supervisor.recreate();
+		await tick();
+		first.starts[0].done.resolve();
+		await tick();
+		let settled: OmpServiceApi | undefined;
+		void ensured.then(s => (settled = s));
+		await tick();
+		assert.equal(settled, undefined);
+		first.stopGate.resolve();
+		await recreated;
+		const second = services[1];
+		second.setConnection({ state: "ready" });
+		second.starts[0].done.resolve();
+		assert.equal(await ensured, second.api);
+	});
+
+	it("rejects ensureService instead of hanging when disposed while an auto-restart is in progress", async () => {
+		const service = await ready();
+		service.setConnection({ state: "restarting", detail: "restarting" });
+		const ensured = supervisor.ensureService();
+		await tick();
+		supervisor.dispose();
+		await assert.rejects(ensured, /OMP was stopped/);
+	});
+
+	it("newSession switches to a new session if its fresh start was superseded by recreate, and does not double-create when auto-restart failed", async () => {
+		supervisor.initialize();
+		const first = services[0];
+		const recreatedDone = supervisor.newSession();
+		const recreated = supervisor.recreate();
+		first.starts[0].done.reject(superseded());
+		await recreated;
+		const second = services[1];
+		second.setConnection({ state: "ready" });
+		second.starts[0].done.resolve();
+		await recreatedDone;
+		assert.equal(second.newSessions, 1);
+
+		second.setConnection({ state: "restarting", detail: "restarting" });
+		const afterFail = supervisor.newSession();
+		await tick();
+		second.setConnection({ state: "failed", detail: "gave up" });
+		await tick();
+		assert.deepEqual(second.starts.at(-1)?.options, { newSession: true });
+		second.setConnection({ state: "ready" });
+		second.starts.at(-1)!.done.resolve();
+		await afterFail;
+		assert.equal(second.newSessions, 1);
 	});
 });

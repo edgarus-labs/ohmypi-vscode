@@ -3,6 +3,8 @@ import * as vscode from "vscode";
 import type { HostTools } from "../../omp/api";
 import { errorMessage } from "../../shared/errors";
 import { isRecord } from "../../shared/guards";
+import { MAX_SNAPSHOT_BYTES } from "../changeModel";
+import { isWithinRealRoots } from "../changePaths";
 import { exists, workspaceRoots } from "../workspaceFiles";
 import { ToolArguments } from "./arguments";
 import { type DebugOutcome, DebugSessions, type DebugStop } from "./debugSessions";
@@ -61,11 +63,15 @@ function fileTabs(file: string): vscode.Tab[] {
 		.filter(tab => tab.input instanceof vscode.TabInputText && tab.input.uri.scheme === "file" && samePath(tab.input.uri.fsPath, file));
 }
 
-function openDocuments(): format.DocumentInfo[] {
+function isInsideWorkspace(uri: vscode.Uri, roots: readonly string[]): boolean {
+	return uri.scheme === "file" && isWithinRealRoots(uri.fsPath, roots);
+}
+
+function openDocuments(roots: readonly string[]): format.DocumentInfo[] {
 	const active = vscode.window.activeTextEditor?.document.uri.toString();
 	const byUri = new Map<string, format.DocumentInfo>();
 	for (const tab of vscode.window.tabGroups.all.flatMap(group => group.tabs)) {
-		if (!(tab.input instanceof vscode.TabInputText)) continue;
+		if (!(tab.input instanceof vscode.TabInputText) || !isInsideWorkspace(tab.input.uri, roots)) continue;
 		const key = tab.input.uri.toString();
 		const known = byUri.get(key);
 		if (known) known.isDirty ||= tab.isDirty;
@@ -78,7 +84,10 @@ function diagnosticItems(entries: ReadonlyArray<readonly [vscode.Uri, readonly v
 	return entries.flatMap(([uri, diagnostics]) =>
 		diagnostics.map(diagnostic => ({
 			severity: SEVERITY_NAMES[diagnostic.severity] ?? "error",
-			code: diagnostic.code === undefined ? undefined : String(typeof diagnostic.code === "object" ? diagnostic.code.value : diagnostic.code),
+			code:
+				diagnostic.code === undefined || diagnostic.code === null
+					? undefined
+					: String(typeof diagnostic.code === "object" ? diagnostic.code.value : diagnostic.code),
 			path: displayPath(uri),
 			line: diagnostic.range.start.line + 1,
 			column: diagnostic.range.start.character + 1,
@@ -155,14 +164,14 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 	readonly #debug = new DebugSessions<vscode.DebugSession>();
 	readonly #subscriptions: vscode.Disposable[];
 	readonly #handlers: Record<ToolName, Handler> = {
-		vscode_workspace: async () => this.#workspace(),
-		vscode_documents: async () => format.documents(openDocuments()),
+		vscode_workspace: async args => this.#workspace(args.roots),
+		vscode_documents: async args => format.documents(openDocuments(args.roots)),
 		vscode_open_document: args => this.#openDocument(args),
 		vscode_read_document: args => this.#readDocument(args),
 		vscode_replace_lines: args => this.#replaceLines(args),
 		vscode_save: args => this.#save(args),
 		vscode_close_document: args => this.#closeDocument(args),
-		vscode_selection: async () => this.#selection(),
+		vscode_selection: async args => this.#selection(args.roots),
 		vscode_diagnostics: async args => this.#diagnostics(args),
 		vscode_tasks: (args, signal) => this.#tasks(args, signal),
 		vscode_debug: (args, signal) => this.#debugControl(args, signal),
@@ -200,16 +209,17 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 		for (const subscription of this.#subscriptions) subscription.dispose();
 	}
 
-	#workspace(): string {
+	#workspace(roots: readonly string[]): string {
 		const folders = vscode.workspace.workspaceFolders ?? [];
-		const active = vscode.window.activeTextEditor?.document;
+		const activeDocument = vscode.window.activeTextEditor?.document;
+		const active = activeDocument && isInsideWorkspace(activeDocument.uri, roots) ? activeDocument : undefined;
 		return [
 			`Working directory: ${this.#cwd()}`,
 			folders.length === 0 ? "Workspace folders: none" : `Workspace folders (${folders.length}):`,
 			...folders.map(folder => `- ${folder.name}: ${displayPath(folder.uri)}`),
 			`Active editor: ${active ? displayPath(active.uri) : "none"}`,
 			"Open editors:",
-			format.documents(openDocuments()),
+			format.documents(openDocuments(roots)),
 		].join("\n");
 	}
 
@@ -237,8 +247,19 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 		if (open) {
 			return format.documentListing({ path: file, totalLines: open.lineCount, lineAt: line => open.lineAt(line).text, fromEditor: true }, startLine, endLine);
 		}
-		if (!(await exists(file))) throw new Error(`File not found: ${file}`);
-		const lines = splitLines(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.file(file))));
+		const uri = vscode.Uri.file(file);
+		let stat: vscode.FileStat | undefined;
+		try {
+			stat = await vscode.workspace.fs.stat(uri);
+		} catch (error) {
+			if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") throw new Error(`File not found: ${file}`);
+			throw error;
+		}
+		if (stat !== undefined && (stat.type & vscode.FileType.Directory) !== 0) throw new Error(`File not found: ${file}`);
+		if (stat !== undefined && stat.size > MAX_SNAPSHOT_BYTES) {
+			throw new Error(`${file} is ${stat.size} bytes, which exceeds the ${MAX_SNAPSHOT_BYTES}-byte limit.`);
+		}
+		const lines = splitLines(new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
 		return format.documentListing({ path: file, totalLines: lines.length, lineAt: line => lines[line], fromEditor: false }, startLine, endLine);
 	}
 
@@ -269,7 +290,9 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 		}
 		const saved: string[] = [];
 		const failures: string[] = [];
-		for (const document of vscode.workspace.textDocuments.filter(candidate => candidate.isDirty && !candidate.isUntitled)) {
+		for (const document of vscode.workspace.textDocuments.filter(
+			candidate => candidate.isDirty && !candidate.isUntitled && isInsideWorkspace(candidate.uri, args.roots),
+		)) {
 			if (await document.save()) saved.push(displayPath(document.uri));
 			else failures.push(`VS Code could not save ${displayPath(document.uri)}.`);
 		}
@@ -299,9 +322,9 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 		return save ? `Saved and closed ${file}.` : `Closed ${file}.`;
 	}
 
-	#selection(): string {
+	#selection(roots: readonly string[]): string {
 		const editor = vscode.window.activeTextEditor;
-		if (!editor) return format.selection(undefined);
+		if (!editor || !isInsideWorkspace(editor.document.uri, roots)) return format.selection(undefined);
 		const { start, end } = editor.selection;
 		return format.selection({
 			path: displayPath(editor.document.uri),
@@ -317,8 +340,17 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 		const severity = args.optionalChoice("severity", SEVERITIES, "error");
 		const file = args.optionalPath("path");
 		const max = args.optionalInt("max", 1) ?? DEFAULT_DIAGNOSTICS;
-		const uri = file === undefined ? undefined : vscode.Uri.file(file);
-		const entries = uri ? [[uri, vscode.languages.getDiagnostics(uri)] as const] : vscode.languages.getDiagnostics();
+		let entries: ReadonlyArray<readonly [vscode.Uri, readonly vscode.Diagnostic[]]>;
+		if (file !== undefined) {
+			const uri = vscode.Uri.file(file);
+			const direct = vscode.languages.getDiagnostics(uri);
+			entries =
+				direct.length > 0 || process.platform !== "win32"
+					? [[uri, direct] as const]
+					: vscode.languages.getDiagnostics().filter(([entryUri]) => entryUri.scheme === "file" && samePath(entryUri.fsPath, file));
+		} else {
+			entries = vscode.languages.getDiagnostics().filter(([entryUri]) => isInsideWorkspace(entryUri, args.roots));
+		}
 		return format.diagnostics(diagnosticItems(entries), severity, max);
 	}
 
@@ -353,7 +385,7 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 			const execution = await vscode.tasks.executeTask(task);
 			await new Promise<void>((resolve, reject) => {
 				check = () => {
-					const done = exitCodes.has(execution) || ended.has(execution);
+					const done = ended.has(execution);
 					if (signal.aborted) {
 						check = () => {};
 						if (!done) execution.terminate();
@@ -363,7 +395,11 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 				signal.addEventListener("abort", onAbort, { once: true });
 				check();
 			});
-			return format.taskResult(label, exitCodes.get(execution), diagnosticItems(vscode.languages.getDiagnostics()));
+			return format.taskResult(
+				label,
+				exitCodes.get(execution),
+				diagnosticItems(vscode.languages.getDiagnostics().filter(([uri]) => isInsideWorkspace(uri, args.roots))),
+			);
 		} finally {
 			signal.removeEventListener("abort", onAbort);
 			for (const subscription of subscriptions) subscription.dispose();
@@ -525,6 +561,7 @@ export class VsCodeHostTools implements HostTools, vscode.Disposable {
 					const { condition, enabled } = breakpoint;
 					if (breakpoint instanceof vscode.SourceBreakpoint) {
 						const { uri, range } = breakpoint.location;
+						if (!isInsideWorkspace(uri, args.roots)) return [];
 						return [{ location: `${displayPath(uri)}:${range.start.line + 1}`, condition, enabled }];
 					}
 					if (breakpoint instanceof vscode.FunctionBreakpoint) return [{ location: `function ${breakpoint.functionName}`, condition, enabled }];

@@ -152,9 +152,11 @@ export class OmpProcess implements OmpTransport {
 		const timer = setTimeout(() => exited.resolve(false), ms);
 		const onExit = () => exited.resolve(true);
 		this.#child.once("exit", onExit);
+		this.#child.once("error", onExit);
 		const result = await exited.promise;
 		clearTimeout(timer);
 		this.#child.off("exit", onExit);
+		this.#child.off("error", onExit);
 		return result;
 	}
 
@@ -241,7 +243,7 @@ function systemProgram(name: string): string {
 }
 
 /** cmd.exe metacharacters; `^` makes the next one literal. */
-const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+const CMD_META = /([()\][%!^"`<>&|;, =*?])/g;
 /** A UNC path (`\\server\share\…`), which cmd.exe cannot use as its working directory. */
 const UNC_PATH = /^[\\/]{2}/;
 
@@ -254,6 +256,9 @@ const UNC_PATH = /^[\\/]{2}/;
  */
 function launchCommand(executable: string, args: string[], cwd: string, win: boolean): [string, string[], boolean] {
 	if (!win || !/\.(cmd|bat)$/i.test(executable)) return [executable, args, false];
+	if (/[\r\n]/.test(executable) || args.some(arg => /[\r\n]/.test(arg))) {
+		throw new Error("Windows .cmd/.bat launch arguments cannot contain newline characters");
+	}
 	if (UNC_PATH.test(cwd)) {
 		throw new Error(`${path.win32.basename(executable)} runs through cmd.exe, which cannot run in the UNC folder ${cwd}; set omp.executablePath to omp.exe`);
 	}

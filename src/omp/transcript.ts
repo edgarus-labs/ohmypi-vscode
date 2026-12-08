@@ -275,25 +275,32 @@ export class SessionStore {
 	}
 
 	applyState(state: SessionState): void {
+		const sessionChanged = state.sessionId !== this.#session.sessionId;
 		const patch: Partial<SessionView> = {
 			sessionId: state.sessionId,
 			sessionFile: state.sessionFile,
 			sessionName: state.sessionName,
 			model: state.model ? toModelView(state.model) : undefined,
 			thinkingLevel: state.thinkingLevel,
+			...(sessionChanged ? { thinkingResolved: undefined, lastError: undefined } : {}),
 			fastModeEnabled: state.fastModeEnabled,
 			fastModeActive: state.fastModeActive,
 			contextUsage: state.contextUsage,
+			isCompacting: state.isCompacting ?? false,
+			queue: state.queuedMessages
+				? { steering: [...state.queuedMessages.steering], followUp: [...state.queuedMessages.followUp] }
+				: { steering: [], followUp: [] },
 			todos: (state.todoPhases ?? []).map(phase => ({
 				name: phase.name,
 				tasks: phase.tasks.map(task => ({ content: task.content, status: task.status })),
 			})),
 		};
-		if (state.isCompacting !== undefined) patch.isCompacting = state.isCompacting;
-		if (state.queuedMessages) {
-			patch.queue = { steering: [...state.queuedMessages.steering], followUp: [...state.queuedMessages.followUp] };
-		}
 		this.update(patch);
+	}
+
+	/** Drops any in-progress turn tracking when switching to or creating another session. */
+	resetTurn(): void {
+		this.#turn = undefined;
 	}
 
 	/** Replace the transcript with a stored conversation; pending user items stay at its end. */
@@ -503,7 +510,7 @@ export class SessionStore {
 	#trackTurn(phase: SessionPhase): TurnSummaryItem | undefined {
 		if (phase !== "idle" && phase !== "yielded") {
 			const turn = this.#startTurn();
-			if (phase === "aborting") turn.aborting = true;
+			turn.aborting = phase === "aborting";
 			return undefined;
 		}
 		const turn = this.#turn;

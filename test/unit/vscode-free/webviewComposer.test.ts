@@ -117,4 +117,23 @@ describe("Composer", () => {
 		await settle();
 		assert.deepEqual([...composer.attachmentLabels].sort(), ["Pasted text 1", "a.png", "a.png"]);
 	});
+
+	it("disables follow-up while a send is pending, images are being read, or the host is unavailable", async () => {
+		const followUp = () => composer.element.querySelector("button.follow-up") as HTMLButtonElement | null;
+		composer.setStatus({ busy: true, unavailable: false });
+		type("first");
+		click(followUp());
+		assert.equal(followUp()?.disabled, true);
+		const [pending] = api.postedOf("send");
+		composer.handleSendResult({ id: pending.id, ok: true });
+		assert.equal(followUp()?.disabled, false);
+
+		composer.input.dispatchEvent(event("paste", { clipboardData: { files: [pngFile("a.png")], getData: () => "" } }));
+		assert.equal(followUp()?.disabled, true);
+		await settle();
+		assert.equal(followUp()?.disabled, false);
+
+		composer.setStatus({ busy: true, unavailable: true });
+		assert.equal(followUp()?.disabled, true);
+	});
 });

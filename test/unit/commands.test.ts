@@ -19,7 +19,7 @@ describe("registerCommands", () => {
 		shownLog = 0;
 		const deps = {
 			ensureService: async () => service as OmpServiceApi,
-			needsStart: () => false,
+			newSession: async () => {},
 			currentService: () => service as OmpServiceApi,
 			restart: async () => {},
 			chat: {},

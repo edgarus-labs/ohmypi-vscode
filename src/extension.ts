@@ -118,7 +118,7 @@ class OmpHost implements vscode.Disposable {
 			vscode.workspace.onDidChangeConfiguration(event => this.onConfigurationChanged(event)),
 			...registerCommands({
 				ensureService: options => this.supervisor.ensureService(options),
-				needsStart: () => this.supervisor.needsStart(),
+				newSession: () => this.supervisor.newSession(),
 				currentService: () => this.supervisor.service,
 				restart: () => this.supervisor.restart(),
 				chat: this.chat,

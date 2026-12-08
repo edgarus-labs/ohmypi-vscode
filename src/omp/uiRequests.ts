@@ -91,8 +91,9 @@ export class UiRequestBroker {
 
 	/** OMP went away: every pending interaction is withdrawn and every status cleared, each with its own event. */
 	withdrawAll(): void {
-		for (const id of this.#pending.keys()) this.#cancelled.fire(id);
+		const ids = [...this.#pending.keys()];
 		this.#pending.clear();
+		for (const id of ids) this.#cancelled.fire(id);
 		const keys = [...this.#statuses.keys()];
 		this.#statuses.clear();
 		for (const key of keys) this.#presentation.fire({ kind: "status", key });

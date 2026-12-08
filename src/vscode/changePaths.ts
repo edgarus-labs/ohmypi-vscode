@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { expandHome } from "../omp/paths";
@@ -28,6 +29,33 @@ export function isWithinRoots(filePath: string, roots: readonly string[], pathAp
 		const relative = pathApi.relative(root, filePath);
 		return relative !== ".." && !relative.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(relative);
 	});
+}
+
+function resolveRealAncestor(target: string): string | undefined {
+	const tail: string[] = [];
+	let current = target;
+	for (;;) {
+		try {
+			const real = fs.realpathSync(current);
+			return tail.length === 0 ? real : path.join(real, ...tail.reverse());
+		} catch (error) {
+			const code = error instanceof Error && "code" in error ? error.code : undefined;
+			if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
+			const parent = path.dirname(current);
+			if (parent === current) return target;
+			tail.push(path.basename(current));
+			current = parent;
+		}
+	}
+}
+
+/** Whether `filePath` stays inside `roots` even after resolving existing symlinks and NTFS junctions. */
+export function isWithinRealRoots(filePath: string, roots: readonly string[]): boolean {
+	if (!isWithinRoots(filePath, roots)) return false;
+	const realTarget = resolveRealAncestor(filePath);
+	if (realTarget === undefined) return false;
+	const realRoots = roots.map(resolveRealAncestor).filter((root): root is string => root !== undefined);
+	return isWithinRoots(realTarget, realRoots);
 }
 
 function lines(text: string | null): string[] {

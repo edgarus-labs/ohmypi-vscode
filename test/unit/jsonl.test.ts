@@ -234,4 +234,11 @@ describe("ChunkReassembler", () => {
 		const results = chunkFrames(frame, payload).map(c => r.push(c));
 		assert.deepEqual(results.at(-1), { frame });
 	});
+
+	it("bounds chunk count by the effective payload size when maxFrameBytes is smaller than maxChunkPayloadBytes", () => {
+		const r = new ChunkReassembler({ maxFrameBytes: 64, maxReassembledFrameBytes: 1024, maxChunkPayloadBytes: 256 });
+		const frame = { type: "big", pad: "z".repeat(300) };
+		const results = chunkFrames(frame, 64).map(c => r.push(c));
+		assert.deepEqual(results.at(-1), { frame });
+	});
 });

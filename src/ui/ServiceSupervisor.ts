@@ -36,6 +36,10 @@ export class ServiceSupervisor implements vscode.Disposable {
 	private starting: Promise<void> | undefined;
 	/** Restart or recreation in progress; the next one waits for it. */
 	private changing: Promise<void> | undefined;
+	/** In-flight stop whose teardown must finish before another stop or shutdown completes. */
+	private stopping: Promise<void> | undefined;
+	/** Resolvers waiting on an automatic restart, woken when the supervisor stops or disposes. */
+	private readonly restartWaiters = new Set<() => void>();
 	private subscriptions: Disposable[] = [];
 	private readonly trustSubscription: vscode.Disposable;
 	/** Set by `shutdown()`/`dispose()`; no service is created afterwards. */
@@ -183,28 +187,57 @@ export class ServiceSupervisor implements vscode.Disposable {
 	 * session; waits for a restart, recreation or automatic restart in progress. A service built ahead of its
 	 * first start is replaced before this returns, so the consumers already hold the service OMP starts with.
 	 */
-	async ensureService(options?: SessionBinding): Promise<OmpServiceApi> {
+	ensureService(options?: SessionBinding): Promise<OmpServiceApi> {
+		return this.ensureServiceWith(
+			service => options ?? this.options.resumeOptions(service.session.sessionFile),
+			() => undefined,
+		);
+	}
+
+	/** Starts OMP in a fresh session when stopped, or switches the running service to a new session. */
+	async newSession(): Promise<void> {
+		let startedFresh = false;
+		const service = await this.ensureServiceWith(
+			() => {
+				startedFresh = true;
+				return { newSession: true };
+			},
+			() => {
+				startedFresh = false;
+			},
+		);
+		if (!startedFresh) await service.newSession();
+	}
+
+	private async ensureServiceWith(startOptions: (service: OmpServiceApi) => SessionBinding | undefined, onLoop: () => void): Promise<OmpServiceApi> {
 		for (;;) {
+			if (this.disposed) throw new Error(this.unavailableMessage());
 			const service = this.current;
 			if (!service) {
 				if (!this.changing) throw new Error(this.unavailableMessage());
 				await this.changing.catch(() => undefined);
+				onLoop();
 				continue;
 			}
 			if (this.builtAhead && this.needsStart()) {
 				this.rebuildBuiltAhead();
+				onLoop();
 				continue;
 			}
 			if (!this.starting && service.connection.state === "restarting") {
 				await this.restarted(service);
+				onLoop();
 				continue;
 			}
-			const launch = this.needsStart() ? this.start(options ?? this.options.resumeOptions(service.session.sessionFile)) : this.starting;
+			const launch = this.needsStart() ? this.start(startOptions(service)) : this.starting;
 			if (!launch) return service;
 			try {
 				await launch;
-				return service;
+				if (this.disposed) throw new Error(this.unavailableMessage());
+				if (this.current === service && !this.needsStart()) return service;
+				onLoop();
 			} catch (error) {
+				onLoop();
 				if (!isSupersededError(error)) throw error;
 				if (this.starting) continue;
 				if (!this.changing) throw error;
@@ -219,14 +252,19 @@ export class ServiceSupervisor implements vscode.Disposable {
 		return this.unavailableReason ?? "OMP is not available";
 	}
 
-	/** Resolves once an automatic restart of `service` is over, whichever way it ended. */
+	/** Resolves once an automatic restart of `service` is over, or when the supervisor stops. */
 	private restarted(service: OmpServiceApi): Promise<void> {
 		const done = deferred<void>();
-		const subscription = service.onDidChangeConnection(status => {
-			if (status.state === "restarting") return;
+		const wake = () => {
+			this.restartWaiters.delete(wake);
 			subscription.dispose();
 			done.resolve();
+		};
+		const subscription = service.onDidChangeConnection(status => {
+			if (status.state === "restarting") return;
+			wake();
 		});
+		this.restartWaiters.add(wake);
 		return done.promise;
 	}
 
@@ -289,15 +327,30 @@ export class ServiceSupervisor implements vscode.Disposable {
 			subscription.dispose();
 		});
 		this.subscriptions = [];
+		this.wakeRestartWaiters();
 		void this.setContext("omp.busy", false);
 		void this.setContext("omp.hasThinkingLevels", false);
-		if (!service) return;
-		for (const consumer of this.options.consumers) consumer.setService(undefined);
-		try {
-			await service.stop();
-		} finally {
-			service.dispose();
+		if (service) {
+			for (const consumer of this.options.consumers) consumer.setService(undefined);
 		}
+		const previous = this.stopping;
+		if (!service) {
+			await previous;
+			return;
+		}
+		const stopping = (async () => {
+			await previous?.catch(() => undefined);
+			try {
+				await service.stop();
+			} finally {
+				service.dispose();
+			}
+		})();
+		const tracked = stopping.finally(() => {
+			if (this.stopping === tracked) this.stopping = undefined;
+		});
+		this.stopping = tracked;
+		await tracked;
 	}
 
 	/** Stops OMP for good: a restart or recreation still in progress creates no new service. */
@@ -313,7 +366,13 @@ export class ServiceSupervisor implements vscode.Disposable {
 		this.subscriptions.forEach(subscription => {
 			subscription.dispose();
 		});
+		this.wakeRestartWaiters();
 		this.trustSubscription.dispose();
 		service?.dispose();
+	}
+
+	private wakeRestartWaiters(): void {
+		for (const wake of [...this.restartWaiters]) wake();
+		this.restartWaiters.clear();
 	}
 }

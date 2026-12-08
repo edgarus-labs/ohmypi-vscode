@@ -1954,11 +1954,11 @@ button.copy-button:hover {
 	background: var(--vscode-toolbar-hoverBackground, var(--hover));
 }
 
-button.copy-button[data-copy-state="copied"] {
+button[data-copy-state="copied"] {
 	color: var(--success);
 }
 
-button.copy-button[data-copy-state="failed"] {
+button[data-copy-state="failed"] {
 	color: var(--error);
 }
 
@@ -2046,6 +2046,7 @@ button.todos-dismiss:hover {
 	position: absolute;
 	inset: 0;
 	z-index: 20;
+	overflow: hidden;
 }
 
 .usage-scrim {
@@ -2061,9 +2062,8 @@ button.todos-dismiss:hover {
 	right: 0;
 	box-sizing: border-box;
 	width: calc(100% - 2 * var(--pad));
-	min-width: 200px;
 	max-width: 860px;
-	max-height: max(120px, calc(100% - 8px));
+	max-height: calc(100% - 12px);
 	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
@@ -2125,7 +2125,7 @@ button.todos-dismiss:hover {
 
 .usage-limit {
 	display: grid;
-	grid-template-columns: minmax(0, 180px) minmax(40px, 1fr) 38px 64px;
+	grid-template-columns: minmax(60px, 1fr) minmax(36px, 1fr) 38px auto;
 	align-items: center;
 	gap: 8px;
 	padding: 2px 0;
@@ -2174,6 +2174,10 @@ button.todos-dismiss:hover {
 	white-space: nowrap;
 	color: var(--muted);
 	font-size: 0.92em;
+}
+
+.usage-limit-resets:empty {
+	display: none;
 }
 
 body.vscode-high-contrast .usage-limit-bar {

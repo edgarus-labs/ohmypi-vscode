@@ -275,6 +275,7 @@ export class Composer {
 		this.#sendButton.title = action === "stop" ? "Abort the current turn (Esc)" : action === "steer" ? "Steer the running agent (Enter)" : "Send (Enter)";
 		this.#sendButton.disabled =
 			this.#unavailable || (action !== "stop" && (this.#pending !== undefined || this.#reading.count > 0)) || (action === "send" && !this.#hasContent());
+		this.#followUpButton.disabled = this.#unavailable || this.#pending !== undefined || this.#reading.count > 0;
 		this.#followUpButton.classList.toggle("hidden", action !== "steer");
 	}
 

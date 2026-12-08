@@ -15,8 +15,8 @@ import type { ModelPreferences } from "./modelPreferences";
 export interface CommandDeps {
 	/** Running service; starts OMP with `options` when it is not running yet. */
 	ensureService(options?: SessionBinding): Promise<OmpServiceApi>;
-	/** True when OMP has not been started (manual startup or after a failure). */
-	needsStart(): boolean;
+	/** Starts OMP in a fresh session when stopped, or switches the running service to a new one. */
+	newSession(): Promise<void>;
 	currentService(): OmpServiceApi | undefined;
 	restart(): Promise<void>;
 	chat: ChatView;
@@ -108,9 +108,7 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
 
 	return [
 		register("omp.newSession", async () => {
-			const fresh = deps.needsStart();
-			const service = await deps.ensureService({ newSession: true });
-			if (!fresh) await service.newSession();
+			await deps.newSession();
 			deps.changes.clear();
 		}),
 		register("omp.resumeSession", () => resumeSession(deps)),

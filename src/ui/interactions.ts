@@ -115,6 +115,7 @@ export class InteractionController implements vscode.Disposable {
 		}
 		if (!answers(entry.pending.request, response)) {
 			this.logger.warn(`Ignoring an answer that does not fit interaction ${id} (${entry.pending.request.kind})`);
+			this.surface.showInteraction(entry.pending);
 			return;
 		}
 		try {
@@ -122,6 +123,7 @@ export class InteractionController implements vscode.Disposable {
 		} catch (error) {
 			this.logger.error(`Failed to answer interaction ${id}`, error);
 			void vscode.window.showErrorMessage(`OMP: failed to send your answer: ${errorMessage(error)}`);
+			this.surface.showInteraction(entry.pending);
 			return;
 		}
 		this.close(id);
@@ -273,8 +275,15 @@ export class PresentationHandler implements vscode.Disposable {
 				return;
 			}
 			case "openUrl": {
-				const uri = vscode.Uri.parse(request.url);
-				if (uri.scheme !== "https" && uri.scheme !== "http") {
+				let parsed: URL | undefined;
+				if (/^https?:\/\/[^/]/i.test(request.url)) {
+					try {
+						parsed = new URL(request.url);
+					} catch {
+						parsed = undefined;
+					}
+				}
+				if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname) {
 					void vscode.window.showWarningMessage(`OMP asked to open a non-web URL; ignored: ${request.url}`);
 					return;
 				}

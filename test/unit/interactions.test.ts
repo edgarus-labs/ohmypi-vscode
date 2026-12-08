@@ -99,6 +99,8 @@ describe("InteractionController", () => {
 		controller.respond("c1", { kind: "confirmed", confirmed: true });
 
 		assert.deepEqual(surface.closed, []);
+		assert.equal(surface.shown.length, 2);
+		assert.equal(surface.shown[1].request.id, "c1");
 		assert.deepEqual(
 			controller.list().map(pending => pending.request.id),
 			["c1"],
@@ -117,6 +119,7 @@ describe("InteractionController", () => {
 		service.requests.fire(confirm);
 		service.requests.fire({ id: "s1", kind: "select", title: "Pick", options: [{ label: "a" }] });
 		service.requests.fire({ id: "q1", kind: "ask", questions: [] });
+		const shownBefore = surface.shown.length;
 		for (const [id, response] of [
 			["c1", { kind: "value", value: "yes" }],
 			["c1", { kind: "confirmed", confirmed: "yes" }],
@@ -128,6 +131,7 @@ describe("InteractionController", () => {
 		] as const) {
 			controller.respond(id, response as unknown as InteractionResponse);
 		}
+		assert.equal(surface.shown.length, shownBefore + 7);
 		assert.deepEqual(service.answers, []);
 		assert.deepEqual(
 			controller.list().map(pending => pending.request.id),
@@ -306,11 +310,11 @@ describe("PresentationHandler", () => {
 	});
 
 	it("refuses to open a URL that is not http or https", async () => {
-		for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.reloadWindow"]) {
+		for (const url of ["javascript:alert(1)", "file:///etc/passwd", "command:workbench.action.reloadWindow", "http:///foo", "https:foo"]) {
 			service.presentations.fire({ kind: "openUrl", url });
 		}
 		await tick();
-		assert.equal(stub.callsTo("window.showWarningMessage").length, 3);
+		assert.equal(stub.callsTo("window.showWarningMessage").length, 5);
 		assert.deepEqual(stub.callsTo("env.openExternal"), []);
 		assert.deepEqual(stub.callsTo("window.showInformationMessage"), []);
 	});

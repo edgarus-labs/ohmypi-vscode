@@ -52,7 +52,11 @@ export function formatPrompt({ editorContext, text, pasted, files }: PromptParts
 	for (const block of pasted) {
 		parts.push(`<pasted-text name="${block.name.replaceAll('"', "'")}">\n${escapeClosingTag(block.text, PASTED_TAG)}\n${PASTED_END}`);
 	}
-	if (files.length > 0) parts.push(`Attached: ${files.map(file => (/[\s"@]/.test(file) ? `@"${file.replaceAll('"', '\\"')}"` : `@${file}`)).join(" ")}`);
+	if (files.length > 0) {
+		parts.push(
+			`Attached: ${files.map(file => (/[\s"@]/.test(file) ? `@"${file.replace(/\\+(?="|$)/g, "$&$&").replaceAll('"', '\\"')}"` : `@${file}`)).join(" ")}`,
+		);
+	}
 	return parts.join("\n\n");
 }
 
@@ -68,7 +72,7 @@ export function splitUserMessage(message: string): PromptParts {
 	const lastLineStart = rest.lastIndexOf("\n") + 1;
 	const attached = ATTACHED_LINE.exec(rest.slice(lastLineStart));
 	if (attached) {
-		for (const mention of attached[1].matchAll(MENTION)) files.push(mention[1]?.replaceAll('\\"', '"') ?? mention[2]);
+		for (const mention of attached[1].matchAll(MENTION)) files.push(mention[1]?.replace(/\\([\\"])/g, "$1") ?? mention[2]);
 		rest = rest.slice(0, lastLineStart);
 	}
 	const pasted: PromptParts["pasted"] = [];

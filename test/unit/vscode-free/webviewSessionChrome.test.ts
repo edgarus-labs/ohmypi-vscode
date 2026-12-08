@@ -339,6 +339,23 @@ describe("webview session chrome", () => {
 			app.handle({ type: "toggleUsage" });
 			assert.equal(popup(), null);
 		});
+
+		it("marks aria-modal, traps Tab focus inside the popup, and closes on document Escape", () => {
+			app.handle(reset());
+			app.handle({ type: "toggleUsage" });
+			const dialog = popup() as HTMLElement;
+			assert.equal(dialog.getAttribute("aria-modal"), "true");
+			const buttons = [...dialog.querySelectorAll<HTMLElement>("button")];
+			const first = buttons[0];
+			const last = buttons[buttons.length - 1];
+			last.focus();
+			key(dialog, "Tab");
+			assert.equal(document.activeElement, first);
+			key(dialog, "Tab", { shiftKey: true });
+			assert.equal(document.activeElement, last);
+			document.dispatchEvent(event("keydown", { key: "Escape", shiftKey: false, altKey: false, isComposing: false }));
+			assert.equal(popup(), null);
+		});
 	});
 });
 

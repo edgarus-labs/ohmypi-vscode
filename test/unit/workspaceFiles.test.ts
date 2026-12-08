@@ -1,7 +1,9 @@
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { openToolFile, workspaceRoots } from "../../src/vscode/workspaceFiles";
-import { FileSystemError, type Range, stub, Uri, workspace } from "./stubs/vscode";
+import { FileSystemError, FileType, type Range, stub, Uri, workspace } from "./stubs/vscode";
 
 describe("workspace files", () => {
 	const cwd = path.resolve("/work/repo");
@@ -14,6 +16,31 @@ describe("workspace files", () => {
 
 	it("treats the working directory and every workspace folder as roots", () => {
 		assert.deepEqual(workspaceRoots(cwd), [cwd, Uri.file(folder).fsPath]);
+	});
+
+	it("ignores non-file workspace folders when building roots", async () => {
+		workspace.workspaceFolders = [{ uri: Uri.from({ scheme: "vscode-vfs", authority: "github", path: "/" }) }, { uri: Uri.file(folder) }];
+		assert.deepEqual(workspaceRoots(cwd), [cwd, Uri.file(folder).fsPath]);
+		await openToolFile(path.resolve("/etc/passwd"), undefined, cwd);
+		assert.equal(stub.callsTo("window.showWarningMessage").length, 1);
+		assert.deepEqual(stub.callsTo("window.showTextDocument"), []);
+	});
+
+	it("asks before opening a path that escapes the workspace through a symlink or junction", async () => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ws-link-"));
+		const ws = path.join(base, "ws");
+		const ext = path.join(base, "ext");
+		fs.mkdirSync(ws);
+		fs.mkdirSync(ext);
+		fs.writeFileSync(path.join(ext, "secret.txt"), "top secret");
+		fs.symlinkSync(ext, path.join(ws, "link"), process.platform === "win32" ? "junction" : "dir");
+		try {
+			await openToolFile("link/secret.txt", undefined, ws);
+			assert.equal(stub.callsTo("window.showWarningMessage").length, 1);
+			assert.deepEqual(stub.callsTo("window.showTextDocument"), []);
+		} finally {
+			fs.rmSync(base, { recursive: true, force: true });
+		}
 	});
 
 	it("opens a file inside the workspace at the given line without asking", async () => {
@@ -114,6 +141,12 @@ describe("workspace files", () => {
 	it("surfaces a failure to check whether the file exists", async () => {
 		stub.on("workspace.fs.stat", () => Promise.reject(new Error("disk on fire")));
 		await assert.rejects(openToolFile("a.ts", undefined, cwd), /disk on fire/);
+		assert.deepEqual(stub.callsTo("window.showTextDocument"), []);
+	});
+
+	it("treats a directory stat as non-existent instead of trying to open it as a file", async () => {
+		stub.on("workspace.fs.stat", () => ({ type: FileType.Directory, size: 0 }));
+		await assert.rejects(openToolFile("src/dir", undefined, cwd), /File not found/);
 		assert.deepEqual(stub.callsTo("window.showTextDocument"), []);
 	});
 });

@@ -1275,5 +1275,160 @@ describe("OmpService against an in-memory OMP", () => {
 			);
 			assert.match(logger.text("warn"), /Cancelling subagent B after abort failed: .*gone/);
 		});
+
+		it("clears lastError, thinkingResolved, yielded phase and stale subagents across session switches and model changes", async () => {
+			let session = "old";
+			let failMessages = false;
+			const snapshot = (id: string, status: string) => ({ id, index: 0, agent: "task", agentSource: "bundled", status, lastUpdate: 1 });
+			const omp = new MemoryOmp({
+				get_state: () => ({
+					sessionId: session,
+					sessionFile: `/sessions/${session}.jsonl`,
+					thinkingLevel: "low",
+					isStreaming: false,
+					model: {
+						id: "m1",
+						name: "M1",
+						api: "a",
+						provider: "p",
+						baseUrl: "",
+						reasoning: true,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 1000,
+						maxTokens: 100,
+					},
+				}),
+				set_model: () => ({
+					id: "m2",
+					name: "M2",
+					api: "a",
+					provider: "p",
+					baseUrl: "",
+					reasoning: true,
+					input: ["text"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: 1000,
+					maxTokens: 100,
+				}),
+				get_subagents: () => ({ subagents: session === "old" ? [snapshot("sub-1", "running")] : [] }),
+				new_session: () => {
+					session = "new";
+					return { cancelled: false };
+				},
+				switch_session: frame => {
+					session = frame.sessionPath === "/sessions/old.jsonl" ? "old" : "broken";
+					return { cancelled: false };
+				},
+				get_messages_page: () => {
+					if (failMessages) throw new Error("boom");
+					return { messages: [], totalMessages: 0 };
+				},
+				get_messages: () => {
+					if (failMessages) throw new Error("boom");
+					return { messages: [] };
+				},
+				prompt: (frame, transport) => {
+					if (frame.message === "yield-fail") {
+						transport.reply(frame, { agentInvoked: true });
+						transport.emit({ type: "agent_start" });
+						transport.emit({ type: "thinking_level_changed", thinkingLevel: "low", configured: "auto", resolved: "low" });
+						transport.emit({ type: "agent_end", messages: [] });
+						transport.emit({
+							type: "prompt_result",
+							id: frame.id,
+							agentInvoked: true,
+							status: "error",
+							sessionSettled: false,
+							error: { message: "previous error", retryable: false },
+						});
+						return NO_REPLY;
+					}
+					return { agentInvoked: false };
+				},
+			});
+			const { service } = start(omp);
+			await service.start();
+			await service.prompt("yield-fail");
+			assert.equal(service.session.lastError, "previous error");
+			assert.equal(service.session.thinkingResolved, "low");
+			assert.equal(service.session.phase, "yielded");
+			assert.ok(service.agents.some(agent => agent.id === "sub-1"));
+
+			await service.setModel("p", "m2");
+			assert.equal(service.session.thinkingResolved, undefined);
+
+			await service.newSession();
+			assert.equal(service.session.lastError, undefined);
+			assert.equal(service.session.thinkingResolved, undefined);
+			assert.equal(service.session.phase, "idle");
+
+			await service.prompt("after-new");
+			const lastPrompt = omp.sent("prompt").at(-1);
+			assert.equal(lastPrompt?.streamingBehavior, undefined);
+
+			session = "old";
+			await service.switchSession("/sessions/old.jsonl");
+			assert.ok(service.agents.some(agent => agent.id === "sub-1"));
+			failMessages = true;
+			await assert.rejects(service.switchSession("/sessions/broken.jsonl"), /boom/);
+			assert.equal(
+				service.agents.some(agent => agent.id === "sub-1"),
+				false,
+			);
+		});
+
+		it("restores the active phase when abort fails so the turn is not stuck aborting", async () => {
+			const omp = new MemoryOmp({
+				abort: (frame, transport) => {
+					transport.emit({ type: "response", id: frame.id, command: "abort", success: false, error: "abort failed" });
+					return NO_REPLY;
+				},
+				prompt: (frame, transport) => {
+					transport.reply(frame, { agentInvoked: true });
+					transport.emit({ type: "agent_start" });
+					return NO_REPLY;
+				},
+			});
+			const { service } = start(omp);
+			await service.start();
+			const promptDone = service.prompt("long");
+			await waitFor(() => service.session.phase === "running", 1000, "running");
+			await assert.rejects(service.abort(), /abort failed/);
+			assert.equal(service.session.phase, "running");
+
+			const promptFrame = omp.sent("prompt").at(-1)!;
+			omp.emit({
+				type: "message_end",
+				messageId: "a-1",
+				message: {
+					role: "assistant",
+					content: [{ type: "text", text: "done" }],
+					api: "a",
+					provider: "p",
+					model: "m",
+					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+					stopReason: "stop",
+					timestamp: 1,
+				},
+			});
+			omp.emit({ type: "agent_end", messages: [] });
+			omp.emit({ type: "prompt_result", id: promptFrame.id, agentInvoked: true, status: "completed", sessionSettled: true });
+			await promptDone;
+			const summary = service.transcript.find(item => item.kind === "turn_summary");
+			assert.equal(summary?.kind === "turn_summary" && summary.status, "completed");
+		});
+
+		it("ignores a synchronous respondInteraction inside an onInteractionCancelled listener during process shutdown", async () => {
+			const omp = new MemoryOmp();
+			const { service, interactions } = create(omp);
+			await service.start();
+			service.onInteractionCancelled(id => {
+				service.respondInteraction(id, { kind: "cancelled" });
+			});
+			omp.emit({ type: "extension_ui_request", id: "ui-withdraw", method: "confirm", title: "Go?", message: "?" });
+			await waitFor(() => interactions.length === 1, 1000, "confirm");
+			await assert.doesNotReject(service.stop());
+		});
 	});
 });

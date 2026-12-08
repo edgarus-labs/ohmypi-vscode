@@ -145,4 +145,12 @@ describe("renderMarkdown", () => {
 			'<p>intro</p><h3 class="md-h">Title</h3><h4 class="md-h">Sub <code>x</code></h4><h6 class="md-h">Deep</h6><p>text</p>',
 		);
 	});
+
+	it("keeps list items separated by blank lines together without quadratic blank scanning", () => {
+		assert.equal(renderMarkdown("- one\n\n- two"), "<ul><li>one</li><li>two</li></ul>");
+		const started = Date.now();
+		const html = renderMarkdown(`Intro${"\n".repeat(12_000)}Tail`);
+		assert.ok(Date.now() - started < 200, `took ${Date.now() - started} ms`);
+		assert.equal(html, "<p>Intro</p><p>Tail</p>");
+	});
 });

@@ -2,7 +2,7 @@ import * as assert from "node:assert/strict";
 import * as os from "node:os";
 import type { HostToolDefinition, HostTools, HostToolSignal } from "../../src/omp/api";
 import { OmpRpcClient } from "../../src/omp/client";
-import { MAX_HOST_TOOL_TEXT, truncateToolText } from "../../src/omp/hostTools";
+import { HostToolCalls, MAX_HOST_TOOL_TEXT, truncateToolText } from "../../src/omp/hostTools";
 import { OmpService } from "../../src/omp/service";
 import { MemoryTransport, memoryLogger, READY_V2, tick, waitFor } from "./helpers";
 import { MemoryOmp, NO_REPLY } from "./memoryOmp";
@@ -187,6 +187,59 @@ describe("OmpService host tools", () => {
 		assert.equal(result.isError, true);
 		assert.deepEqual(result.result, { content: [{ type: "text", text: "Host tool vscode_echo is not provided by this client." }] });
 		assert.deepEqual(omp.sent("set_host_tools"), []);
+	});
+
+	it("ignores host_tool_call and host_tool_cancel frames from a superseded client", async () => {
+		const logger = memoryLogger();
+		const staleTransport = new MemoryTransport();
+		const currentTransport = new MemoryTransport();
+		const staleClient = new OmpRpcClient(staleTransport, { logger });
+		const currentClient = new OmpRpcClient(currentTransport, { logger });
+		const { tools, calls } = fakeTools(never);
+		const callsBroker = new HostToolCalls(tools, logger);
+		let current = true;
+		callsBroker.attach(staleClient, () => current);
+		staleTransport.emit(READY_V2);
+		current = false;
+		callsBroker.attach(currentClient, () => true);
+		currentTransport.emit(READY_V2);
+
+		currentTransport.emit({ type: "host_tool_call", id: "h1", toolCallId: "t1", toolName: "vscode_echo", arguments: {} });
+		await waitFor(() => calls.length === 1, 1000, "current call");
+		staleTransport.emit({ type: "host_tool_cancel", targetId: "h1" });
+		staleTransport.emit({ type: "host_tool_call", id: "h2", toolCallId: "t2", toolName: "vscode_echo", arguments: {} });
+		await tick(20);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].signal.aborted, false);
+		assert.deepEqual(staleTransport.sent("host_tool_result"), []);
+		callsBroker.abortAll();
+		staleClient.dispose();
+		currentClient.dispose();
+	});
+
+	it("catches synchronous invoke throws without leaking an unhandled rejection on immediate cancel", async () => {
+		const rejections: unknown[] = [];
+		const onRejection = (reason: unknown) => rejections.push(reason);
+		process.on("unhandledRejection", onRejection);
+		try {
+			const omp = acceptingTools();
+			const { service } = create(omp, {
+				definitions: [DEFINITION],
+				invoke: () => {
+					throw new Error("sync boom");
+				},
+			});
+			await service.start();
+			omp.emit({ type: "host_tool_call", id: "h-sync", toolCallId: "t-sync", toolName: "vscode_echo", arguments: {} });
+			omp.emit({ type: "host_tool_cancel", targetId: "h-sync" });
+			const result = await resultFor(omp, "h-sync");
+			assert.equal(result.isError, true);
+			assert.deepEqual(result.result, { content: [{ type: "text", text: "sync boom" }], isError: true });
+			await tick(10);
+			assert.deepEqual(rejections, []);
+		} finally {
+			process.off("unhandledRejection", onRejection);
+		}
 	});
 });
 

@@ -182,16 +182,9 @@ export class ChunkReassembler {
 		const n = count as number;
 		const length = byteLength as number;
 		const { maxFrameBytes, maxReassembledFrameBytes, maxChunkPayloadBytes } = this.limits;
-		if (
-			i < 0 ||
-			n < 2 ||
-			n > Math.ceil(maxReassembledFrameBytes / maxChunkPayloadBytes) ||
-			i >= n ||
-			length < maxFrameBytes ||
-			length > maxReassembledFrameBytes
-		)
-			throw new Error("Invalid RPC chunk metadata");
 		const maxPayload = Math.min(maxFrameBytes, maxChunkPayloadBytes);
+		if (i < 0 || n < 2 || n > Math.ceil(maxReassembledFrameBytes / maxPayload) || i >= n || length < maxFrameBytes || length > maxReassembledFrameBytes)
+			throw new Error("Invalid RPC chunk metadata");
 		const data = value.data;
 		if (typeof data !== "string" || data.length === 0) throw new Error("Invalid RPC chunk data");
 		if (data.length > Math.ceil(maxPayload / 3) * 4) throw new Error("RPC chunk payload exceeds the transport limit");

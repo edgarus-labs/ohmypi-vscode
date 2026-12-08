@@ -36,8 +36,14 @@ export class HostToolCalls {
 	/** Takes over `client`'s host tool frames; results of a client no longer current are dropped. */
 	attach(client: OmpRpcClient, isCurrent: () => boolean): void {
 		client.handleHostTools({
-			call: frame => this.#call(client, isCurrent, frame),
-			cancel: targetId => this.#inFlight.get(targetId)?.abort(),
+			call: frame => {
+				if (!isCurrent()) return;
+				this.#call(client, isCurrent, frame);
+			},
+			cancel: targetId => {
+				if (!isCurrent()) return;
+				this.#inFlight.get(targetId)?.abort();
+			},
 		});
 	}
 
@@ -63,7 +69,12 @@ export class HostToolCalls {
 	}
 
 	async #run(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; isError: boolean }> {
-		const cancelled = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+		let onAbort: (() => void) | undefined;
+		const cancelled = new Promise<never>((_, reject) => {
+			onAbort = () => reject(signal.reason);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+		cancelled.catch(() => undefined);
 		try {
 			const text = await Promise.race([this.#tools.invoke(name, args, signal), cancelled]);
 			return { text: truncateToolText(text), isError: false };
@@ -71,6 +82,8 @@ export class HostToolCalls {
 			if (signal.aborted) return { text: `${name} was cancelled`, isError: true };
 			this.#logger.warn(`Host tool ${name} failed: ${errorMessage(error)}`);
 			return { text: errorMessage(error), isError: true };
+		} finally {
+			if (onAbort) signal.removeEventListener("abort", onAbort);
 		}
 	}
 }
