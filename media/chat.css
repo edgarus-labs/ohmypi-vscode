@@ -1368,7 +1368,7 @@ pre.out.command-output {
 }
 
 .interactions {
-	max-height: 40vh;
+	max-height: 50vh;
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
@@ -1475,6 +1475,87 @@ button.option {
 
 .ask-question > input.text {
 	margin-top: 4px;
+}
+
+.form-section {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+div.form-section {
+	padding: 0;
+}
+
+.form-prose,
+.form-heading,
+.form-field-label {
+	overflow-wrap: anywhere;
+}
+
+.form-heading {
+	font-weight: 600;
+}
+
+.form-pre {
+	margin: 0;
+	padding: 6px 8px;
+	overflow-x: auto;
+	border-radius: var(--radius-sm);
+	background: var(--vscode-textCodeBlock-background, transparent);
+	font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.form-list {
+	margin: 0;
+	padding-left: 20px;
+}
+
+.form-table {
+	border-collapse: collapse;
+}
+
+.form-table th,
+.form-table td {
+	padding: 2px 8px;
+	text-align: left;
+	border: 1px solid var(--card-border);
+}
+
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.form-field > input.text,
+.form-field > textarea.input {
+	width: 100%;
+}
+
+.form-error {
+	color: var(--vscode-errorForeground);
+}
+
+.form-image {
+	max-width: 100%;
+}
+
+.form-card {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px 10px 8px;
+	border: 1px solid var(--card-border);
+	border-radius: 8px;
+}
+
+.form-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 12px;
 }
 
 .interaction textarea.input {

@@ -661,6 +661,18 @@ describe("OmpService against an in-memory OMP", () => {
 		assert.deepEqual(omp.sent("extension_ui_response"), [{ type: "extension_ui_response", id: "ui-1", confirmed: true }]);
 	});
 
+	it("shows an HTML form request and answers it with the submitted data", async () => {
+		const omp = new MemoryOmp();
+		const { service, interactions } = create(omp);
+		await service.start();
+		const html = '<form><label><input type="radio" name="db" value="pg"> Postgres</label></form>';
+		omp.emit({ type: "extension_ui_request", id: "ui-3", method: "form", html, timeout: 5000 });
+		await waitFor(() => interactions.length > 0, 1000, "form request");
+		assert.deepEqual(interactions, [{ id: "ui-3", kind: "form", html, timeoutMs: 5000 }]);
+		service.respondInteraction("ui-3", { kind: "data", data: { db: "pg", n: 2, f: ["a"], yes: true } });
+		assert.deepEqual(omp.sent("extension_ui_response"), [{ type: "extension_ui_response", id: "ui-3", data: { db: "pg", n: 2, f: ["a"], yes: true } }]);
+	});
+
 	it("cancels a UI request it cannot map and tells the user", async () => {
 		const omp = new MemoryOmp();
 		const { service, interactions, logger } = create(omp);

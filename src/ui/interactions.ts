@@ -13,6 +13,19 @@ export function openExternalUrl(url: string): Thenable<boolean> {
 	return vscode.env.openExternal(url as unknown as vscode.Uri);
 }
 
+function isFormDataValue(value: unknown): boolean {
+	return (
+		typeof value === "string" ||
+		typeof value === "boolean" ||
+		(typeof value === "number" && Number.isFinite(value)) ||
+		(Array.isArray(value) && value.every(item => typeof item === "string"))
+	);
+}
+
+function isFormDataRecord(value: unknown): boolean {
+	return isRecord(value) && Object.values(value).every(isFormDataValue);
+}
+
 /** Whether `response` answers `request`: a cancellation answers every request, anything else only its own kind. */
 function answers(request: InteractionRequest, response: unknown): response is InteractionResponse {
 	if (!isRecord(response)) return false;
@@ -27,6 +40,8 @@ function answers(request: InteractionRequest, response: unknown): response is In
 			return request.kind === "input" || request.kind === "editor";
 		case "answers":
 			return request.kind === "ask" && Array.isArray(response.answers);
+		case "data":
+			return request.kind === "form" && isFormDataRecord(response.data);
 		default:
 			return false;
 	}
@@ -46,7 +61,21 @@ interface Entry {
 	native?: vscode.CancellationTokenSource;
 }
 
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/** The first legend or heading of a form's HTML as plain text, for notifications; `Question` when it has none. */
+export function formHtmlTitle(html: string): string {
+	const match = /<(legend|h[1-6])\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(html);
+	const text = (match?.[2] ?? "")
+		.replace(/<[^>]*>/g, "")
+		.replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_all, name: string) => ENTITIES[name] ?? "")
+		.replace(/\s+/g, " ")
+		.trim();
+	return text || "Question";
+}
+
 function interactionTitle(request: InteractionRequest): string {
+	if (request.kind === "form") return formHtmlTitle(request.html);
 	return request.kind === "ask" ? (request.questions[0]?.question ?? "Question") : request.title;
 }
 

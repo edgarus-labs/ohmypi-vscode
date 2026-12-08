@@ -1,7 +1,7 @@
 import * as assert from "node:assert/strict";
 import type { ConnectionStatus, InteractionRequest, InteractionResponse, OmpServiceApi, PresentationRequest } from "../../src/omp/api";
 import { deferred } from "../../src/shared/deferred";
-import { InteractionController, type InteractionSurface, PresentationHandler } from "../../src/ui/interactions";
+import { formHtmlTitle, InteractionController, type InteractionSurface, PresentationHandler } from "../../src/ui/interactions";
 import type { PendingInteraction } from "../../src/webview/protocol";
 import { type MemoryLogger, memoryLogger, tick } from "./helpers";
 import { EventEmitter, stub } from "./stubs/vscode";
@@ -150,6 +150,28 @@ describe("InteractionController", () => {
 			["c1", { kind: "cancelled" }],
 			["q1", { kind: "answers", answers: [] }],
 		]);
+	});
+
+	it("answers a form with data only, and keeps it open for malformed data", () => {
+		service.requests.fire({ id: "f1", kind: "form", html: "<form><fieldset><legend>Pick &amp; go</legend></fieldset></form>" });
+		for (const response of [
+			{ kind: "data", data: "x" },
+			{ kind: "data", data: { a: { b: 1 } } },
+			{ kind: "data", data: { a: Number.NaN } },
+			{ kind: "answers", answers: [] },
+		]) {
+			controller.respond("f1", response as unknown as InteractionResponse);
+		}
+		assert.deepEqual(service.answers, []);
+		assert.equal(controller.list().length, 1);
+		controller.respond("f1", { kind: "data", data: { a: "x", b: 2, c: ["y"], d: false } });
+		assert.deepEqual(service.answers, [["f1", { kind: "data", data: { a: "x", b: 2, c: ["y"], d: false } }]]);
+	});
+
+	it("takes the title of a form's notification from its legend or heading", () => {
+		assert.equal(formHtmlTitle("<form><fieldset><legend>Pick <b>one</b> &amp; go</legend></fieldset></form>"), "Pick one & go");
+		assert.equal(formHtmlTitle("<h2>Which?</h2><input>"), "Which?");
+		assert.equal(formHtmlTitle("<form><input></form>"), "Question");
 	});
 
 	it("records the expiry of a request with a timeout", () => {

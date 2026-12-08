@@ -76,6 +76,9 @@ export class UiRequestBroker {
 			case "answers":
 				frame = { type: "extension_ui_response", id, answers: response.answers };
 				break;
+			case "data":
+				frame = { type: "extension_ui_response", id, data: response.data };
+				break;
 		}
 		client.sendUiResponse(frame, kind === "input");
 		this.#pending.delete(id);
@@ -139,6 +142,9 @@ export class UiRequestBroker {
 				return;
 			case "ask":
 				this.#interact({ id: request.id, kind: "ask", questions: request.questions, ...timeout });
+				return;
+			case "form":
+				this.#interact({ id: request.id, kind: "form", html: request.html, ...timeout });
 				return;
 			case "cancel":
 				if (this.#pending.delete(request.targetId)) this.#cancelled.fire(request.targetId);

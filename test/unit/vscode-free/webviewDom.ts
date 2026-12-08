@@ -3,7 +3,18 @@ import { Node as LinkedNode, parseHTML } from "linkedom";
 import type { HostMessage, WebviewMessage } from "../../../src/webview/protocol";
 import type { SavedState, VsCodeApi } from "../../../src/webview/state";
 
-const GLOBALS = ["window", "document", "ResizeObserver", "FileReader", "HTMLElement", "innerHeight", "setInterval", "clearInterval", "navigator"] as const;
+const GLOBALS = [
+	"window",
+	"document",
+	"ResizeObserver",
+	"FileReader",
+	"HTMLElement",
+	"DOMParser",
+	"innerHeight",
+	"setInterval",
+	"clearInterval",
+	"navigator",
+] as const;
 const nodeSetInterval = globalThis.setInterval;
 const nodeClearInterval = globalThis.clearInterval;
 /** Intervals the webview started in the current test and has not cleared. */
@@ -180,6 +191,7 @@ export function useDom(): void {
 			},
 			FileReader: BufferFileReader,
 			HTMLElement: window.HTMLElement,
+			DOMParser: window.DOMParser,
 			innerHeight: 800,
 			setInterval: (callback: () => void, ms: number) => {
 				const handle = nodeSetInterval(callback, ms);
