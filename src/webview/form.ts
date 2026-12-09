@@ -448,14 +448,18 @@ export function parseHtmlForm(html: string): ParsedForm {
 	return new FormReader(doc.querySelector("form") ?? doc.body).read();
 }
 
+/** What each section of the form asks: its legend, else its first heading; sections with neither are left out. */
+export function formQuestions(form: ParsedForm): string[] {
+	return form.sections.flatMap(section => {
+		if (section.title) return [section.title];
+		const heading = section.blocks.find(block => block.kind === "text" && block.heading);
+		return heading?.kind === "text" ? [heading.text] : [];
+	});
+}
+
 /** What the form is about, for the card's title: its first legend or heading. */
 export function formTitle(form: ParsedForm): string {
-	for (const section of form.sections) {
-		if (section.title) return section.title;
-		const heading = section.blocks.find(block => block.kind === "text" && block.heading);
-		if (heading?.kind === "text") return heading.text;
-	}
-	return "Question";
+	return formQuestions(form)[0] ?? "Question";
 }
 
 /** Whether the field answers with a list: several options that can be checked together. */

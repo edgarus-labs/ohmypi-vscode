@@ -261,4 +261,57 @@ describe("tool rows", () => {
 		});
 		assert.equal(details.querySelector(".notice.level-error")?.textContent, "Could not show this section: no body");
 	});
+
+	describe("ask", () => {
+		const html =
+			'<form><fieldset><legend>Which database?</legend><label><input type="radio" name="db" value="pg"> Postgres</label></fieldset>' +
+			'<fieldset><legend>CI steps</legend><label><input type="checkbox" name="ci" value="b"> build</label></fieldset></form>';
+		const answeredText = 'User answers:\n{\n  "db": "pg"\n}';
+
+		it("shows the questions instead of the form HTML while waiting, pointing to the question card", () => {
+			const el = mount(tool({ name: "ask", args: { html }, status: "running", endedAt: undefined }), ctx);
+			assert.equal(el.querySelector(".tool-primary")?.textContent, "Which database? · CI steps");
+			assert.equal(el.querySelector(".tool-body")?.textContent, "Waiting for your answer in the question card above the message box.");
+			assert.doesNotMatch(el.textContent ?? "", /<form|fieldset/);
+		});
+
+		it("shows each question with the chosen labels, notes and skipped answers instead of the answer JSON", () => {
+			const details = {
+				answers: [
+					{ name: "db", question: "Which database?", answer: "Postgres" },
+					{ name: "ci", question: "CI steps", answer: "" },
+				],
+				notes: [
+					{ name: "db", option: "Postgres", text: " use v17 " },
+					{ name: "db", option: "Postgres", text: "  " },
+				],
+				timedOut: true,
+			};
+			const el = mount(tool({ name: "ask", args: { html }, result: { text: answeredText, isError: false, details } }), ctx);
+			assert.equal(el.querySelector(".tool-primary")?.textContent, "Which database? · CI steps");
+			assert.deepEqual(
+				[...el.querySelectorAll(".ask-answer")].map(node => node.textContent),
+				["Which database?PostgresNote — Postgres: use v17", "CI stepsskipped"],
+			);
+			assert.match(el.querySelector(".tool-body")?.textContent ?? "", /^No answer before the timeout/);
+			assert.doesNotMatch(el.textContent ?? "", /User answers|<form/);
+		});
+
+		it("shows only the error line of a cancelled question, and the output of a longer error", () => {
+			const cancelled = mount(tool({ name: "ask", args: { html }, result: { text: "Ask tool was cancelled by the user", isError: true, details: {} } }), ctx);
+			assert.equal(cancelled.querySelector(".tool-error")?.textContent, "Ask tool was cancelled by the user");
+			assert.equal(cancelled.querySelector(".tool-body"), null);
+			const failed = mount(tool({ name: "ask", args: { html }, result: { text: "Form rejected\nfield db is required", isError: true } }), ctx);
+			assert.equal(failed.querySelector(".tool-error")?.textContent, "Form rejected");
+			assert.match(failed.querySelector(".tool-body .code-text")?.textContent ?? "", /field db is required/);
+		});
+
+		it("names the questions of an older OMP's ask call", () => {
+			const el = mount(
+				tool({ name: "ask", args: { questions: [{ id: "a", question: "Proceed?", options: [] }] }, status: "running", endedAt: undefined }),
+				ctx,
+			);
+			assert.equal(el.querySelector(".tool-primary")?.textContent, "Proceed?");
+		});
+	});
 });

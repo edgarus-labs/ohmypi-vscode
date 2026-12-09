@@ -3,6 +3,7 @@
 ## Unreleased
 
 - VS Code 1.106 or newer is required. The Activity Bar fallback for older versions is removed: its `viewsContainers.secondarySidebar` contribution is a proposed API before 1.106 and broke every view container of the extension on 1.104–1.105. The Chat, Agents and Changes views are only in the Secondary Side Bar, and the `omp.layout` context key and the `omp.chatSidebar`, `omp.agentsSidebar` and `omp.changesSidebar` views are gone. `npm run test:integration:min` now runs against VS Code 1.106.0.
+- `ask` rows show the questions and the chosen answers instead of the form HTML and answer JSON; while OMP waits, the row points to the question card above the composer.
 
 ## 0.6.0
 
