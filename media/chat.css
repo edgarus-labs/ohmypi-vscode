@@ -1051,6 +1051,14 @@ button.link.path {
 	padding-left: 1.2em;
 }
 
+.ask-answer {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
 /* Code views of tool rows: preview, open viewport, line-number gutter, token colors, search marks */
 .code-view {
 	display: flex;

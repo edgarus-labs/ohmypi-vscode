@@ -6,11 +6,12 @@ import { toolArgPaths, toolResultFiles } from "../shared/toolFiles";
 import { codeBlock, diffView, proseBlock, type RowView, toggleButton } from "./codeBlock";
 import type { RenderContext } from "./context";
 import { type Child, h } from "./dom";
+import { formQuestions, parseHtmlForm } from "./form";
 import { guessLanguage } from "./highlight";
 import { type IconName, icon } from "./icons";
 import { flatArgs, flatLines, indentedJson, looksLikeDiff, looksLikeMarkdown, prettyJson, splitLineNumbers, stripFences, stripShellTrailer } from "./toolText";
 
-export type RendererKind = "file" | "search" | "shell" | "task" | "lsp" | "mcp" | "job" | "generic";
+export type RendererKind = "file" | "search" | "shell" | "task" | "lsp" | "mcp" | "job" | "ask" | "generic";
 
 const RENDERER_BY_NAME: Record<string, RendererKind> = {
 	read: "file",
@@ -28,6 +29,7 @@ const RENDERER_BY_NAME: Record<string, RendererKind> = {
 	job: "job",
 	await: "job",
 	cancel_job: "job",
+	ask: "ask",
 };
 
 export function pickRenderer(name: string): RendererKind {
@@ -95,6 +97,41 @@ export function hitCount(result: ToolResultView | undefined): number | undefined
 export function exitCodeOf(result: ToolResultView | undefined): number | undefined {
 	const details = result?.details;
 	return isRecord(details) && typeof details.exitCode === "number" ? details.exitCode : undefined;
+}
+
+interface AskedField {
+	question: string;
+	/** Chosen option labels or text; empty when skipped. */
+	answer: string;
+	notes: string[];
+}
+
+/** The answers in an `ask` result's details, or `undefined` when it has none. */
+function askResult(result: ToolResultView | undefined): { answers: AskedField[]; timedOut: boolean } | undefined {
+	const details = result?.details;
+	if (!isRecord(details) || !Array.isArray(details.answers)) return undefined;
+	const notes = Array.isArray(details.notes) ? details.notes.filter(isRecord) : [];
+	const answers = details.answers.filter(isRecord).map(answer => {
+		const name = str(answer.name);
+		const own = notes.flatMap(note => {
+			const text = typeof note.text === "string" ? note.text.trim() : "";
+			if (name === undefined || note.name !== name || !text) return [];
+			const option = str(note.option);
+			return [option ? `${option}: ${text}` : text];
+		});
+		return { question: str(answer.question) ?? name ?? "", answer: typeof answer.answer === "string" ? answer.answer : "", notes: own };
+	});
+	return answers.length > 0 ? { answers, timedOut: details.timedOut === true } : undefined;
+}
+
+/** The questions of an `ask` call: from its answers, else its form HTML, else (older OMP) its `questions`. */
+function askQuestions(item: ToolItem): string[] {
+	const answered = askResult(item.result);
+	if (answered) return answered.answers.map(answer => answer.question).filter(Boolean);
+	const args = argsOf(item);
+	if (typeof args.html === "string") return formQuestions(parseHtmlForm(args.html));
+	if (!Array.isArray(args.questions)) return [];
+	return args.questions.flatMap(question => (isRecord(question) && typeof question.question === "string" && question.question ? [question.question] : []));
 }
 
 export type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
@@ -188,6 +225,8 @@ function primaryArg(item: ToolItem, kind: RendererKind): string {
 			return oneLine(toolDescription(item) ?? shellCommand(item));
 		case "lsp":
 			return oneLine([str(args.action) ?? str(args.op), str(args.file) ?? str(args.path)].filter(Boolean).join(" ")) || summarizeTool(item.name, item.args);
+		case "ask":
+			return oneLine(askQuestions(item).join(" · "));
 		default:
 			return summarizeTool(item.name, item.args);
 	}
@@ -638,6 +677,28 @@ const lspBody: Body = (item, row) => {
 
 const mcpBody: Body = (item, row) => [h("div", { class: "meta" }, item.name), ...genericBody(item, row)];
 
+/** An `ask` call shows its answers rather than the form HTML and answer JSON; the form itself is the card above the composer. */
+const askBody: Body = (item, row) => {
+	if (item.status === "running") return [h("div", { class: "meta" }, "Waiting for your answer in the question card above the message box.")];
+	const answered = item.result?.isError ? undefined : askResult(item.result);
+	if (!answered) {
+		const error = errorLine(item.result);
+		return error !== undefined && error === item.result?.text.trim() ? [] : [outputSection(item, row)];
+	}
+	return [
+		answered.timedOut ? h("div", { class: "meta" }, "No answer before the timeout; the form's current values were sent.") : null,
+		...answered.answers.map(answer =>
+			h(
+				"div",
+				{ class: "ask-answer" },
+				h("div", { class: "meta" }, answer.question),
+				answer.answer ? h("div", undefined, answer.answer) : h("div", { class: "meta" }, "skipped"),
+				...answer.notes.map(note => h("div", { class: "meta" }, `Note — ${note}`)),
+			),
+		),
+	];
+};
+
 const BODIES: Record<RendererKind, Body> = {
 	file: fileBody,
 	search: genericBody,
@@ -646,6 +707,7 @@ const BODIES: Record<RendererKind, Body> = {
 	lsp: lspBody,
 	mcp: mcpBody,
 	job: genericBody,
+	ask: askBody,
 	generic: genericBody,
 };
 
